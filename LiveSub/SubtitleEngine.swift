@@ -20,7 +20,9 @@ final class SubtitleEngine: ObservableObject {
     let translator = TranslationCenter()
 
     private let speech = SpeechEngine()
+#if swift(>=6.2)
     @available(iOS 26.0, *) private var analyzerEngine: AnalyzerSpeechEngine?
+#endif
     private var settings: AppSettings?
     private var previewTask: Task<Void, Never>?
     private var fadeTask: Task<Void, Never>?
@@ -55,6 +57,7 @@ final class SubtitleEngine: ObservableObject {
 
         translator.configure(source: settings.sourceLanguageID, target: settings.targetLanguageID)
 
+#if swift(>=6.2)
         if #available(iOS 26.0, *) {
             let localeID = settings.sourceLanguageID
             Task { @MainActor in
@@ -68,9 +71,11 @@ final class SubtitleEngine: ObservableObject {
             }
             return
         }
+#endif
         startWithSystemRecognizer(settings: settings)
     }
 
+#if swift(>=6.2)
     /// iOS 26+：端侧 SpeechAnalyzer，资源由 App 自己下载，不怕系统没有日语包
     @available(iOS 26.0, *)
     private func startWithAnalyzer(localeID: String) {
@@ -109,6 +114,7 @@ final class SubtitleEngine: ObservableObject {
         bumpActivity()
         beginPipIfNeeded()
     }
+#endif
 
     /// iOS 18～25 或端侧不支持的语言：回到 SFSpeechRecognizer
     private func startWithSystemRecognizer(settings: AppSettings) {
@@ -158,10 +164,12 @@ final class SubtitleEngine: ObservableObject {
     func stop() {
         pipTimer?.invalidate()
         pipTimer = nil
+#if swift(>=6.2)
         if #available(iOS 26.0, *) {
             analyzerEngine?.stop()
             analyzerEngine = nil
         }
+#endif
         speech.stop()
         previewTask?.cancel()
         previewTask = nil

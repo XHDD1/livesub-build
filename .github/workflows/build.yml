@@ -11,6 +11,17 @@ jobs:
       - name: 拉取代码
         uses: actions/checkout@v4
 
+      - name: 选最新的 Xcode
+        shell: bash
+        run: |
+          ls /Applications | grep -i xcode || true
+          BEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$BEST" ]; then
+            echo "使用 $BEST"
+            sudo xcode-select -s "$BEST/Contents/Developer" || true
+            xcodebuild -version || true
+          fi
+
       - name: 解压源码压缩包并定位工程
         id: prep
         shell: bash

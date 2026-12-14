@@ -1,3 +1,4 @@
+#if swift(>=6.2)
 import Foundation
 import AVFoundation
 import Speech
@@ -310,3 +311,4 @@ final class AnalyzerSpeechEngine {
         }
     }
 }
+#endif

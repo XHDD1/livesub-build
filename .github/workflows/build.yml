@@ -40,8 +40,6 @@ jobs:
           fi
           echo "proj=$PROJ" >> "$GITHUB_OUTPUT"
 
-          ls -l "$DEST"
-
       - name: 解析 Swift Package 依赖（WhisperKit）
         shell: bash
         run: |

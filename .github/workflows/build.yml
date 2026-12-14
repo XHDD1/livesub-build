@@ -40,22 +40,6 @@ jobs:
           fi
           echo "proj=$PROJ" >> "$GITHUB_OUTPUT"
 
-      - name: 下载内置日语模型（small 量化版 217MB）
-        shell: bash
-        run: |
-          set -e
-          ROOT=$(dirname "${{ steps.prep.outputs.proj }}")
-          DEST="$ROOT/LiveSub/WhisperModel/openai_whisper-small_216MB"
-          BASE="https://huggingface.co/argmaxinc/whisperkit-coreml/resolve/main/openai_whisper-small_216MB"
-          FILES="config.json generation_config.json \
-          AudioEncoder.mlmodelc/coremldata.bin AudioEncoder.mlmodelc/metadata.json AudioEncoder.mlmodelc/model.mil AudioEncoder.mlmodelc/model.mlmodel AudioEncoder.mlmodelc/weights/weight.bin AudioEncoder.mlmodelc/analytics/coremldata.bin \
-          MelSpectrogram.mlmodelc/coremldata.bin MelSpectrogram.mlmodelc/metadata.json MelSpectrogram.mlmodelc/model.mil MelSpectrogram.mlmodelc/model.mlmodel MelSpectrogram.mlmodelc/weights/weight.bin MelSpectrogram.mlmodelc/analytics/coremldata.bin \
-          TextDecoder.mlmodelc/coremldata.bin TextDecoder.mlmodelc/metadata.json TextDecoder.mlmodelc/model.mil TextDecoder.mlmodelc/model.mlmodel TextDecoder.mlmodelc/weights/weight.bin TextDecoder.mlmodelc/analytics/coremldata.bin"
-          for f in $FILES; do
-            mkdir -p "$DEST/$(dirname "$f")"
-            curl -sSL --retry 3 -o "$DEST/$f" "$BASE/$f"
-          done
-          du -sh "$DEST"
           ls -l "$DEST"
 
       - name: 解析 Swift Package 依赖（WhisperKit）
@@ -122,41 +106,7 @@ jobs:
       - name: 拉取代码
         uses: actions/checkout@v4
 
-      - name: 下载内置日语模型
-        shell: bash
-        run: |
-          set -e
-          DEST="$GITHUB_WORKSPACE/LiveSub/WhisperModel/openai_whisper-small_216MB"
-          BASE="https://huggingface.co/argmaxinc/whisperkit-coreml/resolve/main/openai_whisper-small_216MB"
-          FILES="config.json generation_config.json \
-          AudioEncoder.mlmodelc/coremldata.bin AudioEncoder.mlmodelc/metadata.json AudioEncoder.mlmodelc/model.mil AudioEncoder.mlmodelc/model.mlmodel AudioEncoder.mlmodelc/weights/weight.bin AudioEncoder.mlmodelc/analytics/coremldata.bin \
-          MelSpectrogram.mlmodelc/coremldata.bin MelSpectrogram.mlmodelc/metadata.json MelSpectrogram.mlmodelc/model.mil MelSpectrogram.mlmodelc/model.mlmodel MelSpectrogram.mlmodelc/weights/weight.bin MelSpectrogram.mlmodelc/analytics/coremldata.bin \
-          TextDecoder.mlmodelc/coremldata.bin TextDecoder.mlmodelc/metadata.json TextDecoder.mlmodelc/model.mil TextDecoder.mlmodelc/model.mlmodel TextDecoder.mlmodelc/weights/weight.bin TextDecoder.mlmodelc/analytics/coremldata.bin"
-          for f in $FILES; do
-            mkdir -p "$DEST/$(dirname "$f")"
-            curl -sSL --retry 3 -o "$DEST/$f" "$BASE/$f"
-          done
-          du -sh "$DEST"
 
-      - name: 生成日语测试音频
-        shell: bash
-        run: |
-          set -e
-          echo "== 可用日语语音 =="
-          say -v '?' | grep -i -E "ja_JP|japanese|kyoko|otoya" || true
-          OK=0
-          for V in Kyoko Otoya Hattori; do
-            if say -v "$V" -o "$RUNNER_TEMP/t.aiff" "すみません、ちょっと待ってください、すぐ戻ります" 2>/dev/null; then
-              echo "用了语音：$V"; OK=1; break
-            fi
-          done
-          if [ "$OK" = "0" ]; then
-            echo "没有日语语音，退回英语测试句（只验证管线，不验证日语）"
-            say -o "$RUNNER_TEMP/t.aiff" "Sorry, could you wait a moment please, I will be right back"
-          fi
-          afconvert -f WAVE -d LEI16@16000 -c 1 "$RUNNER_TEMP/t.aiff" "$RUNNER_TEMP/test.wav"
-          afinfo "$RUNNER_TEMP/test.wav" | grep -E "estimated duration|data format" || true
-          ls -l "$RUNNER_TEMP/test.wav"
 
       - name: 编译模拟器版本
         shell: bash
@@ -172,7 +122,6 @@ jobs:
             build 2>&1 | tail -n 40
           APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/LiveSub.app"
           ls -d "$APP"
-          cp "$RUNNER_TEMP/test.wav" "$APP/test.wav"
           echo "app_ok"
 
       - name: 启动模拟器跑自检

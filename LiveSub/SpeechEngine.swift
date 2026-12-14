@@ -35,6 +35,10 @@ final class SpeechEngine {
 
     private let lock = NSLock()
     private var isRunning = false
+    /// 最后一次拿到识别结果的时间，用来做卡死看门狗
+    private var lastResultAt = Date()
+    private var watchdog: Timer?
+    private var currentLevel: Float = 0
     private var tapInstalled = false
     private var generation = 0
     private var phrases: [String] = []
@@ -87,8 +91,8 @@ final class SpeechEngine {
     func start(localeID: String, phrases: [String], gain: Float = 1, preferOnDevice: Bool = true, feed: AudioFeed = .microphone) {
         self.phrases = phrases
         self.gain = min(max(gain, 1), 3)
-        // A 方案：只走端侧。在线识别在 App 退到后台必被系统掐断，用它等于假装能用。
-        self.preferOnDevice = true
+        // 先试端侧；端侧不可用会由 forcedOnline 自动转在线
+        self.preferOnDevice = preferOnDevice
         self.feed = feed
         self.consecutiveErrors = 0
         self.forcedOnline = false
@@ -129,6 +133,8 @@ final class SpeechEngine {
         lock.unlock()
         pending?.endAudio()
 
+        watchdog?.invalidate()
+        watchdog = nil
         teardownAudioGraph()
         try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
         removeObservers()
@@ -169,6 +175,7 @@ final class SpeechEngine {
             return
         }
         observeNotifications()
+        startWatchdog()
     }
 
     private func startAudioGraph() throws {
@@ -199,6 +206,20 @@ final class SpeechEngine {
         try audioEngine.start()
     }
 
+    /// 卡死看门狗：12 秒没有任何识别结果，但麦克风有声音，就重开一次请求
+    private func startWatchdog() {
+        watchdog?.invalidate()
+        lastResultAt = Date()
+        watchdog = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+            guard let self, self.isRunning else { return }
+            guard Date().timeIntervalSince(self.lastResultAt) > 12 else { return }
+            guard self.currentLevel > 0.06 else { return }
+            self.lastResultAt = Date()
+            self.emitStatus("识别卡住了，正在重新连接…", force: true)
+            self.restart(after: 0.1)
+        }
+    }
+
     private func teardownAudioGraph() {
         if tapInstalled {
             audioEngine.inputNode.removeTap(onBus: 0)
@@ -218,12 +239,12 @@ final class SpeechEngine {
         req.taskHint = .dictation
         req.addsPunctuation = true
         if !phrases.isEmpty { req.contextualStrings = phrases }
-        if recognizer.supportsOnDeviceRecognition {
+        if preferOnDevice, !forcedOnline, recognizer.supportsOnDeviceRecognition {
             req.requiresOnDeviceRecognition = true
             emitStatus("端侧识别中…")
         } else {
-            // 端侧模型不可用：这次会话只能在线识别，切后台就会断，必须让用户知道
-            emitStatus("日语离线包没下完：后台会断字幕，请先去系统设置下载", force: true)
+            req.requiresOnDeviceRecognition = false
+            emitStatus("在线识别中（本机暂无日语离线包）", force: true)
         }
 
         lock.lock()
@@ -245,6 +266,7 @@ final class SpeechEngine {
 
         if let result {
             consecutiveErrors = 0
+            lastResultAt = Date()
             let text = result.bestTranscription.formattedString
             emitStatus("已识别 \(text.count) 字")
             if result.isFinal {
@@ -258,21 +280,24 @@ final class SpeechEngine {
 
         if error != nil {
             consecutiveErrors += 1
-            emitStatus("识别报错(\(consecutiveErrors))：\(error?.localizedDescription ?? "未知")", force: true)
+            let message = error?.localizedDescription ?? "未知"
 
-            // 不再退回在线：端侧失败几乎都是离线包没下全，
-            // 直接把原因写在字幕条上，用户去下包即可，不用猜。
-            if consecutiveErrors == 1 {
-                emitStatus("端侧日语识别失败：请到 设置 > 通用 > 键盘 > 听写语言 下载日语", force: true)
-            }
-
-            if consecutiveErrors >= 5 {
+            // 端侧连挂两次 → 说明本机没有日语离线包，改走在线识别，别死磕
+            if preferOnDevice, consecutiveErrors >= 2 {
+                preferOnDevice = false
+                forcedOnline = true
                 consecutiveErrors = 0
-                onError?("端侧日语识别连续失败：请确认已在 设置 > 通用 > 键盘 > 听写语言 里把日语下载完整，然后重新点开始。")
-                stop()
+                emitStatus("本机没有日语离线包，已自动切在线识别", force: true)
+                restart(after: 0.3)
                 return
             }
 
+            if preferOnDevice {
+                emitStatus("端侧识别出错(\(consecutiveErrors))：\(message)", force: true)
+            } else {
+                emitStatus("在线识别中断，正在重连（第 \(consecutiveErrors) 次）", force: true)
+            }
+            // 无论在线还是端侧，都只是重开请求，不停止听
             restart(after: 0.35)
         }
     }
@@ -372,6 +397,7 @@ final class SpeechEngine {
         let rms = sqrt(sum / Double(max(samples.count, 1)))
         let db = 20 * log10(rms + 1e-7)
         let level = Float(max(0, min(1, (db + 55) / 55)))
+        currentLevel = level
         onLevel?(level)
         let percent = Int(level * 100)
         if percent != micLevelShown, percent == 0 || percent >= micLevelShown + 5 || percent <= micLevelShown - 5 {

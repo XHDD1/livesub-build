@@ -20,6 +20,7 @@ final class SubtitleEngine: ObservableObject {
     let translator = TranslationCenter()
 
     private let speech = SpeechEngine()
+    @available(iOS 26.0, *) private var analyzerEngine: AnalyzerSpeechEngine?
     private var settings: AppSettings?
     private var previewTask: Task<Void, Never>?
     private var fadeTask: Task<Void, Never>?
@@ -54,6 +55,63 @@ final class SubtitleEngine: ObservableObject {
 
         translator.configure(source: settings.sourceLanguageID, target: settings.targetLanguageID)
 
+        if #available(iOS 26.0, *) {
+            let localeID = settings.sourceLanguageID
+            Task { @MainActor in
+                let supported = await AnalyzerSpeechEngine.supports(localeID: localeID)
+                guard !self.isRunning else { return }
+                if supported {
+                    self.startWithAnalyzer(localeID: localeID)
+                } else {
+                    self.startWithSystemRecognizer(settings: settings)
+                }
+            }
+            return
+        }
+        startWithSystemRecognizer(settings: settings)
+    }
+
+    /// iOS 26+：端侧 SpeechAnalyzer，资源由 App 自己下载，不怕系统没有日语包
+    @available(iOS 26.0, *)
+    private func startWithAnalyzer(localeID: String) {
+        let engine = AnalyzerSpeechEngine()
+        analyzerEngine = engine
+
+        engine.onPartial = { [weak self] text in
+            Task { @MainActor in self?.handlePartial(text) }
+        }
+        engine.onFinal = { [weak self] text in
+            Task { @MainActor in self?.handleFinal(text) }
+        }
+        engine.onLevel = { [weak self] value in
+            Task { @MainActor in self?.level = value }
+        }
+        engine.onStatus = { [weak self] text in
+            Task { @MainActor in
+                self?.statusText = text
+                PiPSubtitleController.shared.setStatus(text)
+            }
+        }
+        engine.onError = { [weak self] message in
+            Task { @MainActor in
+                guard let self, let settings = self.settings else { return }
+                // 端侧不可用时自动退回系统识别，别让用户面对一句报错就没声了
+                self.analyzerEngine = nil
+                self.statusText = "端侧识别不可用，已改用系统识别（\(message)）"
+                self.isRunning = false
+                self.startWithSystemRecognizer(settings: settings)
+            }
+        }
+
+        engine.start(localeID: localeID)
+        isRunning = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        bumpActivity()
+        beginPipIfNeeded()
+    }
+
+    /// iOS 18～25 或端侧不支持的语言：回到 SFSpeechRecognizer
+    private func startWithSystemRecognizer(settings: AppSettings) {
         speech.onPartial = { [weak self] text in
             Task { @MainActor in self?.handlePartial(text) }
         }
@@ -84,19 +142,26 @@ final class SubtitleEngine: ObservableObject {
         isRunning = true
         UIApplication.shared.isIdleTimerDisabled = true
         bumpActivity()
-        if settings.pipEnabled {
-            PiPSubtitleController.shared.start()
-            // 引擎层兜底心跳：不依赖界面刷新，App 在后台也每秒把当前字幕重新画一遍
-            pipTimer?.invalidate()
-            pipTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.pushPiP() }
-            }
+        beginPipIfNeeded()
+    }
+
+    private func beginPipIfNeeded() {
+        guard let settings else { return }
+        guard settings.pipEnabled else { return }
+        PiPSubtitleController.shared.start()
+        pipTimer?.invalidate()
+        pipTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.pushPiP() }
         }
     }
 
     func stop() {
         pipTimer?.invalidate()
         pipTimer = nil
+        if #available(iOS 26.0, *) {
+            analyzerEngine?.stop()
+            analyzerEngine = nil
+        }
         speech.stop()
         previewTask?.cancel()
         previewTask = nil

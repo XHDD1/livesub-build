@@ -167,6 +167,10 @@ final class AppSettings: ObservableObject {
 
     // 画中画悬浮（可跨 App）
     @Published var pipEnabled: Bool { didSet { persist("pipEnabled", pipEnabled) } }
+    /// 用本地 Whisper 模型识别（不依赖系统日语语言包）
+    @Published var useWhisper: Bool { didSet { persist("useWhisper", useWhisper) } }
+    /// llama 模型变体：small 约 250MB，large-v3 约 600MB 更准
+    @Published var whisperModel: String { didSet { persistWhisper("whisperModel", whisperModel) } }
     @Published var pipFontScale: Double { didSet { persist("pipFontScale", pipFontScale) } }
 
     private static let shared = UserDefaults.standard
@@ -214,8 +218,14 @@ final class AppSettings: ObservableObject {
         floatingLines = lineCount > 0 ? lineCount : 2
 
         pipEnabled = d.object(forKey: "pipEnabled") as? Bool ?? true
+        useWhisper = d.object(forKey: "useWhisper") as? Bool ?? true
+        whisperModel = d.string(forKey: "whisperModel") ?? "small"
         let pipScale = d.object(forKey: "pipFontScale") as? Double ?? 0
         pipFontScale = pipScale > 0 ? pipScale : 1
+    }
+
+    private func persistWhisper(_ key: String, _ value: String) {
+        UserDefaults.standard.set(value, forKey: key)
     }
 
     private func persist(_ key: String, _ value: Any) {

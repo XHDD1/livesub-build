@@ -20,6 +20,7 @@ final class SubtitleEngine: ObservableObject {
     let translator = TranslationCenter()
 
     private let speech = SpeechEngine()
+    private let whisper = WhisperSpeechEngine()
     private var settings: AppSettings?
     private var previewTask: Task<Void, Never>?
     private var fadeTask: Task<Void, Never>?
@@ -53,6 +54,28 @@ final class SubtitleEngine: ObservableObject {
         lastFinalText = ""
 
         translator.configure(source: settings.sourceLanguageID, target: settings.targetLanguageID)
+
+        if settings.useWhisper {
+            whisper.onPartial = { [weak self] text in Task { @MainActor in self?.handlePartial(text) } }
+            whisper.onFinal = { [weak self] text in Task { @MainActor in self?.handleFinal(text) } }
+            whisper.onLevel = { [weak self] value in Task { @MainActor in self?.level = value } }
+            whisper.onError = { [weak self] message in
+                Task { @MainActor in
+                    self?.errorMessage = message
+                    self?.finishRunning()
+                }
+            }
+            whisper.onStatus = { [weak self] text in
+                Task { @MainActor in
+                    self?.statusText = text
+                    PiPSubtitleController.shared.setStatus(text)
+                }
+            }
+            whisper.start(variant: settings.whisperModel)
+            isRunning = true
+            beginPipIfNeededAndReturn()
+            return
+        }
 
         speech.onPartial = { [weak self] text in
             Task { @MainActor in self?.handlePartial(text) }
@@ -94,9 +117,24 @@ final class SubtitleEngine: ObservableObject {
         }
     }
 
+    /// Whisper 分支的收尾：开画中画 + 心跳
+    private func beginPipIfNeededAndReturn() {
+        guard let settings else { return }
+        UIApplication.shared.isIdleTimerDisabled = true
+        bumpActivity()
+        if settings.pipEnabled {
+            PiPSubtitleController.shared.start()
+            pipTimer?.invalidate()
+            pipTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.pushPiP() }
+            }
+        }
+    }
+
     func stop() {
         pipTimer?.invalidate()
         pipTimer = nil
+        whisper.stop()
         speech.stop()
         previewTask?.cancel()
         previewTask = nil

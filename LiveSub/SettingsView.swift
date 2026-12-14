@@ -8,6 +8,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 languageSection
+                engineSection
                 audioSection
                 translateSection
                 captionSection
@@ -48,6 +49,26 @@ struct SettingsView: View {
             Text("语言")
         } footer: {
             Text("默认日语 → 简体中文。语言切换后正在跑的听译会自动重启，不用手动停。")
+        }
+        .listRowBackground(Theme.card)
+    }
+
+    // MARK: 识别引擎
+
+    private var engineSection: some View {
+        Section {
+            Toggle("用本地 Whisper 模型识别", isOn: $settings.useWhisper)
+                .tint(Theme.accent)
+            if settings.useWhisper {
+                Picker("模型大小", selection: $settings.whisperModel) {
+                    Text("small（约 250MB，够快）").tag("small")
+                    Text("large-v3（约 600MB，更准）").tag("large-v3")
+                }
+            }
+        } header: {
+            Text("识别引擎")
+        } footer: {
+            Text("Whisper 模型存在 App 自己的沙盒里，不依赖系统「听写语言」，切到别的 App 也能继续识别。首次使用要联网下载，建议 WiFi。")
         }
         .listRowBackground(Theme.card)
     }

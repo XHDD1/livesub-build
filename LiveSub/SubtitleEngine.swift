@@ -27,6 +27,7 @@ final class SubtitleEngine: ObservableObject {
     private var previewTask: Task<Void, Never>?
     private var fadeTask: Task<Void, Never>?
     private var lastFinalText: String = ""
+    private var lastFinalAt: CFTimeInterval = 0
     private var pipTimer: Timer?
 
     // MARK: - 绑定
@@ -215,12 +216,43 @@ final class SubtitleEngine: ObservableObject {
     }
 
     private func handlePartial(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = Self.constrainPartial(text)
         guard !trimmed.isEmpty else { return }
         partialOriginal = trimmed
         schedulePreviewTranslation(for: trimmed)
         pushPiP()
         bumpActivity()
+    }
+
+    /// 兜底：就算识别引擎整段往上送（系统识别偶尔会这样），
+    /// 也只留最后一两句，避免字幕条里是一大段越来越长的文字。
+    static func constrainPartial(_ text: String) -> String {
+        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !result.isEmpty else { return "" }
+
+        // 先按句末标点切开，只留最后两句
+        let enders: Set<Character> = ["。", "！", "？", "!", "?", "…"]
+        var sentences: [String] = []
+        var current = ""
+        for character in result {
+            current.append(character)
+            if enders.contains(character) {
+                sentences.append(current)
+                current = ""
+            }
+        }
+        if !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            sentences.append(current)
+        }
+        if sentences.count > 2 {
+            result = sentences.suffix(2).joined()
+        }
+
+        // 单句太长（多半是没标点），保留最新的尾巴
+        if result.count > 48 {
+            result = "…" + String(result.suffix(46))
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func handleFinal(_ text: String) {
@@ -231,8 +263,11 @@ final class SubtitleEngine: ObservableObject {
         previewTask = nil
 
         guard !trimmed.isEmpty else { return }
-        guard trimmed != lastFinalText else { return }
+        // 只挡「同一句在极短时间里重复上报」，不挡真的重复台词（日语里「はい」「そうか」太常见了）
+        let now = CACurrentMediaTime()
+        if trimmed == lastFinalText, now - lastFinalAt < 0.8 { return }
         lastFinalText = trimmed
+        lastFinalAt = now
 
         let line = SubtitleLine(original: trimmed, isTranslating: true)
         lines.append(line)

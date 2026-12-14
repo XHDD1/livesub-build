@@ -47,6 +47,53 @@ final class WhisperSpeechEngine {
 
     /// 模型变体：small 约 250MB，日语够用且速度快；要更准可换 large-v3
     private var variant = "openai_whisper-small_216MB"
+    private var ticker: Task<Void, Never>?
+
+    private var logURL: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("whisper.log")
+    }
+
+    /// 首次加载过就留个标记，下次可以直接提示「已在缓存」
+    private var readyMarker: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("model_ready_v1")
+    }
+
+    private func log(_ text: String) {
+        let line = "\(Date())\(text)\n"
+        NSLog("[WHISPER] %@", text)
+        if let handle = try? FileHandle(forWritingTo: logURL) {
+            handle.seekToEndOfFile()
+            handle.write(line.data(using: .utf8) ?? Data())
+            try? handle.close()
+        } else {
+            try? line.write(to: logURL, atomically: true, encoding: .utf8)
+        }
+    }
+
+    /// 加载期间每秒刷一次状态，让人知道它在动、等了多久
+    private func startTicker(cached: Bool) {
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            var seconds = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self else { return }
+                if self.modelReady || !self.running { return }
+                seconds += 1
+                let text: String
+                if cached {
+                    text = "正在加载内置日语模型…第 \(seconds) 秒"
+                } else if seconds <= 8 {
+                    text = "正在加载内置日语模型…"
+                } else {
+                    text = "首次启动要编译模型，已等 \(seconds) 秒（1～3 分钟属正常，请别退出）"
+                }
+                await MainActor.run { self.onStatus?(text) }
+            }
+        }
+    }
 
     // MARK: 启停
 
@@ -64,12 +111,17 @@ final class WhisperSpeechEngine {
                 self.running = false
                 return
             }
-            self.beginAudio()
-            Task { await self.prepareModel() }
+            if self.modelReady {
+                self.beginAudio()
+            } else {
+                Task { await self.prepareModel() }
+            }
         }
     }
 
     func stop() {
+        ticker?.cancel()
+        ticker = nil
         guard running else { return }
         running = false
         lock.lock()
@@ -120,7 +172,7 @@ final class WhisperSpeechEngine {
         audioEngine.prepare()
         do {
             try audioEngine.start()
-            emitStatus("麦克风已开，正在启动本地识别模型…")
+            emitStatus("麦克风已开，开始听…")
         } catch {
             onError?("麦克风启动失败：\(error.localizedDescription)")
             running = false
@@ -201,27 +253,42 @@ final class WhisperSpeechEngine {
         preparing = true
         defer { preparing = false }
 
+        let cached = FileManager.default.fileExists(atPath: readyMarker.path)
+        log("prepare start, cached=\(cached)")
+        startTicker(cached: cached)
+
         // 1) 优先用包里自带的模型（零下载）
-        if let bundled = Bundle.main.url(forResource: "openai_whisper-small_216MB",
-                                        withExtension: nil,
-                                        subdirectory: "WhisperModel") {
-            await MainActor.run { self.emitStatus("正在加载内置日语模型…") }
+        let bundled = Bundle.main.url(forResource: "openai_whisper-small_216MB",
+                                      withExtension: nil,
+                                      subdirectory: "WhisperModel")
+        log("bundle folder = \(bundled?.path ?? "nil")")
+        if let bundled {
+            await MainActor.run { self.emitStatus(cached ? "正在加载内置日语模型…第 1 秒" : "正在加载内置日语模型…") }
+            log("creating WhisperKitConfig")
+            let started = Date()
             do {
                 let config = WhisperKitConfig(modelFolder: bundled.path,
                                               verbose: false,
                                               logLevel: .error,
                                               load: true,
                                               download: false)
+                log("WhisperKit init…")
                 let instance = try await WhisperKit(config)
+                log("WhisperKit ready in \(String(format: "%.1f", Date().timeIntervalSince(started)))s")
+                try? Data("ok".utf8).write(to: self.readyMarker)
                 await MainActor.run {
                     self.pipe = instance
                     self.modelReady = true
+                    self.ticker?.cancel()
                     self.onProgress?(1)
                     self.emitStatus("内置日语模型就绪，开始听…")
                 }
+                self.beginAudio()
                 return
             } catch {
+                log("load failed: \(error)")
                 await MainActor.run {
+                    self.ticker?.cancel()
                     self.onError?("内置模型加载失败：\(error.localizedDescription)")
                     self.running = false
                 }

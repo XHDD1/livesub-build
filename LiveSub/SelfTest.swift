@@ -27,10 +27,14 @@ enum SelfTest {
 
                 if let wav = Bundle.main.url(forResource: "test", withExtension: "wav") {
                     let samples = try loadWav(wav)
-                    report += "SAMPLES:\(samples.count)\n"
-                    let results = try await pipe.transcribe(audioArray: samples)
-                    let text = results.compactMap { $0.text }.joined()
-                    report += "TEXT:\(text)\n"
+                    report += "SAMPLES:\(samples.count) SEC:\(String(format: "%.2f", Double(samples.count) / 16000))\n"
+                    if samples.count < 8_000 {
+                        report += "NO_AUDIO_TOO_SHORT\n"
+                    } else {
+                        let results = try await pipe.transcribe(audioArray: samples)
+                        let text = results.compactMap { $0.text }.joined()
+                        report += "TEXT:\(text)\n"
+                    }
                 } else {
                     report += "NO_AUDIO\n"
                 }

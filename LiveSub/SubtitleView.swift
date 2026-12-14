@@ -277,12 +277,12 @@ struct SubtitleView: View {
             }
 
             VStack(alignment: .leading, spacing: 12) {
-                step(1, "点下方圆形按钮，开始听译")
-                step(2, "下拉控制中心，长按「录屏」，选 LiveSub 开始广播")
-                step(3, "回到迅雷或任意视频 App 播放，字幕会自动出现")
+                step(1, "点下方圆形按钮，允许麦克风权限")
+                step(2, "切到迅雷、抖音放日语视频，手机外放别静音")
+                step(3, "底部会浮出黑条，中文逐句出现；可回 App 看双语")
             }
 
-            Text("抓系统声音不会打断视频播放，戴耳机也能用；不想开广播就切到「麦克风」，把手机放近外放。")
+            Text("字幕靠麦克风拾取外放声音，戴耳机就听不到了；屏幕上那条可拖可缩放，退出 App 也在。")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -370,11 +370,11 @@ struct SubtitleView: View {
     private var hint: String {
         if !engine.isRunning {
             return settings.audioSource == .system
-                ? "开始后在控制中心长按录屏，选 LiveSub 广播，再回来放视频"
+                ? "开始后切到视频 App，底部黑条会自动出字幕"
                 : "麦克风模式：手机靠近声源，外放音量调大一些"
         }
         if settings.audioSource == .system, !AudioPipe.isBroadcastActive {
-            return "还没接到系统声音，请到控制中心开始广播"
+            return "还没收到声音，请确认手机外放没静音"
         }
         return "在听，字幕会一句一句落下来"
     }

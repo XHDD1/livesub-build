@@ -142,12 +142,20 @@ jobs:
         shell: bash
         run: |
           set -e
-          echo "可用日语语音："
-          say -v '?' | grep -i ja || true
-          VOICE=$(say -v '?' | grep -i "ja_JP" | head -n 1 | awk '{print $1}')
-          if [ -z "$VOICE" ]; then VOICE=Kyoko; fi
-          say -v "$VOICE" -o "$RUNNER_TEMP/t.aiff" "すみません、ちょっと待ってください" || say -o "$RUNNER_TEMP/t.aiff" "すみません"
+          echo "== 可用日语语音 =="
+          say -v '?' | grep -i -E "ja_JP|japanese|kyoko|otoya" || true
+          OK=0
+          for V in Kyoko Otoya Hattori; do
+            if say -v "$V" -o "$RUNNER_TEMP/t.aiff" "すみません、ちょっと待ってください、すぐ戻ります" 2>/dev/null; then
+              echo "用了语音：$V"; OK=1; break
+            fi
+          done
+          if [ "$OK" = "0" ]; then
+            echo "没有日语语音，退回英语测试句（只验证管线，不验证日语）"
+            say -o "$RUNNER_TEMP/t.aiff" "Sorry, could you wait a moment please, I will be right back"
+          fi
           afconvert -f WAVE -d LEI16@16000 -c 1 "$RUNNER_TEMP/t.aiff" "$RUNNER_TEMP/test.wav"
+          afinfo "$RUNNER_TEMP/test.wav" | grep -E "estimated duration|data format" || true
           ls -l "$RUNNER_TEMP/test.wav"
 
       - name: 编译模拟器版本

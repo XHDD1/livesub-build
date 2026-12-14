@@ -87,7 +87,8 @@ final class SpeechEngine {
     func start(localeID: String, phrases: [String], gain: Float = 1, preferOnDevice: Bool = true, feed: AudioFeed = .microphone) {
         self.phrases = phrases
         self.gain = min(max(gain, 1), 3)
-        self.preferOnDevice = preferOnDevice
+        // A 方案：只走端侧。在线识别在 App 退到后台必被系统掐断，用它等于假装能用。
+        self.preferOnDevice = true
         self.feed = feed
         self.consecutiveErrors = 0
         self.forcedOnline = false
@@ -217,10 +218,12 @@ final class SpeechEngine {
         req.taskHint = .dictation
         req.addsPunctuation = true
         if !phrases.isEmpty { req.contextualStrings = phrases }
-        if preferOnDevice && !forcedOnline && recognizer.supportsOnDeviceRecognition {
-            emitStatus("端侧识别中…")
-            // 端侧识别：延迟更低、可用离线，日语支持良好
+        if recognizer.supportsOnDeviceRecognition {
             req.requiresOnDeviceRecognition = true
+            emitStatus("端侧识别中…")
+        } else {
+            // 端侧模型不可用：这次会话只能在线识别，切后台就会断，必须让用户知道
+            emitStatus("日语离线包没下完：后台会断字幕，请先去系统设置下载", force: true)
         }
 
         lock.lock()
@@ -257,19 +260,15 @@ final class SpeechEngine {
             consecutiveErrors += 1
             emitStatus("识别报错(\(consecutiveErrors))：\(error?.localizedDescription ?? "未知")", force: true)
 
-            // 端侧模型缺失时，苹果不会给明确报错，只是每个请求立刻失败。
-            // 所以第一次失败就退回在线识别再试，避免界面一直「正在聆听」却没字。
-            if preferOnDevice && !forcedOnline {
-                forcedOnline = true
-                emitStatus("端侧日语包没装全，已切在线识别", force: true)
-                consecutiveErrors = 0
-                restart(after: 0.15)
-                return
+            // 不再退回在线：端侧失败几乎都是离线包没下全，
+            // 直接把原因写在字幕条上，用户去下包即可，不用猜。
+            if consecutiveErrors == 1 {
+                emitStatus("端侧日语识别失败：请到 设置 > 通用 > 键盘 > 听写语言 下载日语", force: true)
             }
 
-            if consecutiveErrors >= 4 {
+            if consecutiveErrors >= 5 {
                 consecutiveErrors = 0
-                onError?("识别连续失败，已停止。请确认「听写」已开启（设置 > 通用 > 键盘）、网络可用，然后重新点开始。")
+                onError?("端侧日语识别连续失败：请确认已在 设置 > 通用 > 键盘 > 听写语言 里把日语下载完整，然后重新点开始。")
                 stop()
                 return
             }

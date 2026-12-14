@@ -56,31 +56,20 @@ struct SettingsView: View {
 
     private var audioSection: some View {
         Section {
-            Picker("拾音方式", selection: $settings.audioSource) {
-                ForEach(AudioSourceKind.allCases) { kind in
-                    Text(kind.title).tag(kind)
+            Label("麦克风拾音（固定）", systemImage: "mic.fill")
+                .foregroundStyle(.white)
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
                 }
-            }
-            .pickerStyle(.segmented)
-
-            Text(settings.audioSource.detail)
-                .font(.footnote)
-                .foregroundStyle(Theme.secondaryText)
-
-            if settings.audioSource == .system {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(AudioPipe.isBroadcastActive ? Color.green : Color.orange)
-                        .frame(width: 6, height: 6)
-                    Text(AudioPipe.isBroadcastActive ? "屏幕广播已接上" : "屏幕广播还没开始")
-                        .font(.footnote)
-                        .foregroundStyle(AudioPipe.isBroadcastActive ? Color.green : Color.orange)
-                }
+            } label: {
+                Label("去系统设置下载日语离线包", systemImage: "arrow.down.circle")
+                    .foregroundStyle(Theme.accent)
             }
         } header: {
             Text("声音来源")
         } footer: {
-            Text("「系统音频」抓其他 App 正在播放的声音，戴耳机也能用，代价是每次要在控制中心手动开始广播；「麦克风」不用广播，但需要外放并且环境安静。")
+            Text("只有麦克风一条路：手机外放，App 麦克风拾音。系统音频那条要走控制中心手动广播，已按你的要求去掉。这里给个入口让你下载日语识别包，下完之后切到别的 App 字幕才不断。")
         }
         .listRowBackground(Theme.card)
     }

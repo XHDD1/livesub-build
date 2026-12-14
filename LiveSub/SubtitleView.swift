@@ -27,6 +27,10 @@ struct SubtitleView: View {
                     errorBanner(message)
                 }
 
+                if needsOfflinePack {
+                    offlinePackBanner
+                }
+
                 captionArea
                 bottomBar
             }
@@ -134,25 +138,18 @@ struct SubtitleView: View {
 
     private var modeRow: some View {
         HStack(spacing: 8) {
-            ForEach(AudioSourceKind.allCases) { kind in
-                let selected = settings.audioSource == kind
-                Button {
-                    settings.audioSource = kind
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: kind == .system ? "rectangle.on.rectangle" : "mic.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(kind.title)
-                            .font(.system(size: 13, weight: .semibold))
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .foregroundStyle(selected ? Theme.accent : Color.white.opacity(0.62))
-                    .background(Capsule().fill(selected ? Theme.accent.opacity(0.18) : Color.white.opacity(0.05)))
-                    .overlay(Capsule().stroke(selected ? Theme.accent.opacity(0.55) : Theme.stroke, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
+            // 只保留麦克风：系统音频那条路要走控制中心广播，用户明确不要
+            HStack(spacing: 6) {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("麦克风")
+                    .font(.system(size: 13, weight: .semibold))
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .foregroundStyle(Theme.accent)
+            .background(Capsule().fill(Theme.accent.opacity(0.18)))
+            .overlay(Capsule().stroke(Theme.accent.opacity(0.55), lineWidth: 1))
 
             Spacer(minLength: 0)
 
@@ -167,6 +164,43 @@ struct SubtitleView: View {
         }
         .padding(.horizontal, 18)
         .padding(.bottom, 10)
+    }
+
+    /// 端侧语言包缺失时给一个能跳系统设置的提示条
+    private var needsOfflinePack: Bool {
+        let t = engine.statusText + (engine.errorMessage ?? "")
+        return t.contains("离线包") || t.contains("端侧")
+    }
+
+    private var offlinePackBanner: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("需要先把日语离线识别包下完，否则切到别的 App 就会断字幕。")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.white.opacity(0.86))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                } label: {
+                    Text("打开设置")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.accent.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.accent.opacity(0.28), lineWidth: 1))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
     }
 
     private func errorBanner(_ message: String) -> some View {

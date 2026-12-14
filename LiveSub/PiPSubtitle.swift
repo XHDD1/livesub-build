@@ -174,15 +174,17 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
     }
 
     func show(original: String, translation: String, status: String) {
-        // 先摆好框，再按框算字号，顺序不能反
+        let main = translation.isEmpty ? original : translation
+        let showOriginal = bilingual && !original.isEmpty && !translation.isEmpty
+
+        // 先定显隐，再摆框（框高依赖显隐），最后按框算字号，顺序不能反
+        translationLabel.isHidden = main.isEmpty
+        originalLabel.isHidden = !showOriginal
         layoutLabels()
 
-        let main = translation.isEmpty ? original : translation
         if main.isEmpty {
-            translationLabel.isHidden = true
             translationLabel.attributedText = nil
         } else {
-            translationLabel.isHidden = false
             translationLabel.attributedText = fittedText(main,
                                                          box: translationLabel.bounds.size,
                                                          maxSize: 34 * fontScale,
@@ -190,8 +192,6 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
                                                          isMain: true)
         }
 
-        let showOriginal = bilingual && !original.isEmpty && !translation.isEmpty
-        originalLabel.isHidden = !showOriginal
         if showOriginal {
             originalLabel.attributedText = fittedText(original,
                                                      box: originalLabel.bounds.size,

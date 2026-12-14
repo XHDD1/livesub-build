@@ -47,7 +47,9 @@ jobs:
           xcodebuild -resolvePackageDependencies \
             -project "${{ steps.prep.outputs.proj }}" \
             -scheme LiveSub \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/pkgs"
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/pkgs" 2>&1 | tee "$RUNNER_TEMP/resolve.log" || true
+          echo "=== resolve exit: 上面日志 ==="
+          grep -E "error:|warning: Could not|Unable|scheme" "$RUNNER_TEMP/resolve.log" | head -n 20 | while IFS= read -r line; do echo "::error::$line"; done
 
       - name: 编译（不做代码签名）
         shell: bash

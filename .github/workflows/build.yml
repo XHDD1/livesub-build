@@ -115,3 +115,87 @@ jobs:
         with:
           name: LiveSub-unsigned-ipa
           path: ${{ runner.temp }}/LiveSub-unsigned.ipa
+
+  simtest:
+    runs-on: macos-15
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 下载内置日语模型
+        shell: bash
+        run: |
+          set -e
+          DEST="$GITHUB_WORKSPACE/LiveSub/WhisperModel/openai_whisper-small_216MB"
+          BASE="https://huggingface.co/argmaxinc/whisperkit-coreml/resolve/main/openai_whisper-small_216MB"
+          FILES="config.json generation_config.json \
+          AudioEncoder.mlmodelc/coremldata.bin AudioEncoder.mlmodelc/metadata.json AudioEncoder.mlmodelc/model.mil AudioEncoder.mlmodelc/model.mlmodel AudioEncoder.mlmodelc/weights/weight.bin AudioEncoder.mlmodelc/analytics/coremldata.bin \
+          MelSpectrogram.mlmodelc/coremldata.bin MelSpectrogram.mlmodelc/metadata.json MelSpectrogram.mlmodelc/model.mil MelSpectrogram.mlmodelc/model.mlmodel MelSpectrogram.mlmodelc/weights/weight.bin MelSpectrogram.mlmodelc/analytics/coremldata.bin \
+          TextDecoder.mlmodelc/coremldata.bin TextDecoder.mlmodelc/metadata.json TextDecoder.mlmodelc/model.mil TextDecoder.mlmodelc/model.mlmodel TextDecoder.mlmodelc/weights/weight.bin TextDecoder.mlmodelc/analytics/coremldata.bin"
+          for f in $FILES; do
+            mkdir -p "$DEST/$(dirname "$f")"
+            curl -sSL --retry 3 -o "$DEST/$f" "$BASE/$f"
+          done
+          du -sh "$DEST"
+
+      - name: 生成日语测试音频
+        shell: bash
+        run: |
+          set -e
+          echo "可用日语语音："
+          say -v '?' | grep -i ja || true
+          VOICE=$(say -v '?' | grep -i "ja_JP" | head -n 1 | awk '{print $1}')
+          if [ -z "$VOICE" ]; then VOICE=Kyoko; fi
+          say -v "$VOICE" -o "$RUNNER_TEMP/t.aiff" "すみません、ちょっと待ってください" || say -o "$RUNNER_TEMP/t.aiff" "すみません"
+          afconvert -f WAVE -d LEI16@16000 -c 1 "$RUNNER_TEMP/t.aiff" "$RUNNER_TEMP/test.wav"
+          ls -l "$RUNNER_TEMP/test.wav"
+
+      - name: 编译模拟器版本
+        shell: bash
+        run: |
+          set -e
+          xcodebuild -project "$GITHUB_WORKSPACE/LiveSub.xcodeproj" \
+            -scheme LiveSub \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tail -n 40
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/LiveSub.app"
+          ls -d "$APP"
+          cp "$RUNNER_TEMP/test.wav" "$APP/test.wav"
+          echo "app_ok"
+
+      - name: 启动模拟器跑自检
+        shell: bash
+        run: |
+          set -e
+          UDID=$(xcrun simctl list devices available | grep -m1 -oE '[0-9A-F-]{36}' || true)
+          echo "UDID=$UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b || true
+          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/LiveSub.app"
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.livesub.subtitle || true
+          echo "等到自检结果出现…"
+          for i in $(seq 1 30); do
+            DATA=$(xcrun simctl get_app_container "$UDID" com.livesub.subtitle data 2>/dev/null || true)
+            if [ -n "$DATA" ] && [ -f "$DATA/Documents/selftest.txt" ]; then
+              echo "===== SELFTEST ====="
+              cat "$DATA/Documents/selftest.txt"
+              echo "===================="
+              break
+            fi
+            sleep 6
+          done
+          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim.png" || true
+          echo "--- 若上面没有 SELFTEST 输出，以下为日志尾部 ---"
+          xcrun simctl spawn "$UDID" log show --last 3m --predicate 'processImagePath CONTAINS "LiveSub"' 2>/dev/null | tail -n 60 || true
+
+      - name: 上传模拟器截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulator-shot
+          path: ${{ runner.temp }}/sim.png

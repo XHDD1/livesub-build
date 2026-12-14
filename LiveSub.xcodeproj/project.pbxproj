@@ -499,9 +499,6 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
-	};
-	rootObject = 3C4D5E000000000000000006 /* Project object */;
-}
 
 /* Begin XCRemoteSwiftPackageReference section */
 		5E6F7A000000000000000001 /* XCRemoteSwiftPackageReference "WhisperKit" */ = {
@@ -521,3 +518,6 @@
 			productName = WhisperKit;
 		};
 /* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 3C4D5E000000000000000006 /* Project object */;
+}

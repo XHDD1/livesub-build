@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		5E6F7A000000000000000003 /* WhisperKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5E6F7A000000000000000002 /* WhisperKit */; };
 		5E6F7A00000000000000000A /* WhisperSpeechEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E6F7A000000000000000009 /* WhisperSpeechEngine.swift */; };
+		5E6F7A00000000000000000C /* WhisperModel in Resources */ = {isa = PBXBuildFile; fileRef = 5E6F7A00000000000000000B /* WhisperModel */; };
 		2B3C4D000000000000000001 /* LiveSubApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A2B3C000000000000000001 /* LiveSubApp.swift */; };
 		2B3C4D000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A2B3C000000000000000002 /* ContentView.swift */; };
 		2B3C4D000000000000000003 /* SubtitleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A2B3C000000000000000003 /* SubtitleView.swift */; };
@@ -57,6 +58,7 @@
 
 /* Begin PBXFileReference section */
 		5E6F7A000000000000000009 /* WhisperSpeechEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperSpeechEngine.swift; sourceTree = "<group>"; };
+		5E6F7A00000000000000000B /* WhisperModel */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WhisperModel; sourceTree = "<group>"; };
 		1A2B3C000000000000000001 /* LiveSubApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSubApp.swift; sourceTree = "<group>"; };
 		1A2B3C000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		1A2B3C000000000000000003 /* SubtitleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleView.swift; sourceTree = "<group>"; };
@@ -115,6 +117,7 @@
 			isa = PBXGroup;
 			children = (
 				5E6F7A000000000000000009 /* WhisperSpeechEngine.swift */,
+				5E6F7A00000000000000000B /* WhisperModel */,
 				1A2B3C000000000000000001 /* LiveSubApp.swift */,
 				1A2B3C000000000000000002 /* ContentView.swift */,
 				1A2B3C000000000000000003 /* SubtitleView.swift */,
@@ -245,6 +248,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2B3C4D000000000000000011 /* Assets.xcassets in Resources */,
+				5E6F7A00000000000000000C /* WhisperModel in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

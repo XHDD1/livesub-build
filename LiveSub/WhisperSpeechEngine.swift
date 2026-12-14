@@ -46,11 +46,11 @@ final class WhisperSpeechEngine {
     private var modelReady = false
 
     /// 模型变体：small 约 250MB，日语够用且速度快；要更准可换 large-v3
-    private var variant = "small"
+    private var variant = "openai_whisper-small_216MB"
 
     // MARK: 启停
 
-    func start(variant: String = "small") {
+    func start(variant: String = "openai_whisper-small_216MB") {
         guard !running else { return }
         self.variant = variant
         running = true
@@ -201,7 +201,36 @@ final class WhisperSpeechEngine {
         preparing = true
         defer { preparing = false }
 
-        emitStatus("首次使用需要下载日语识别模型（约 250MB），请保持网络…")
+        // 1) 优先用包里自带的模型（零下载）
+        if let bundled = Bundle.main.url(forResource: "openai_whisper-small_216MB",
+                                        withExtension: nil,
+                                        subdirectory: "WhisperModel") {
+            await MainActor.run { self.emitStatus("正在加载内置日语模型…") }
+            do {
+                let config = WhisperKitConfig(modelFolder: bundled.path,
+                                              verbose: false,
+                                              logLevel: .error,
+                                              load: true,
+                                              download: false)
+                let instance = try await WhisperKit(config)
+                await MainActor.run {
+                    self.pipe = instance
+                    self.modelReady = true
+                    self.onProgress?(1)
+                    self.emitStatus("内置日语模型就绪，开始听…")
+                }
+                return
+            } catch {
+                await MainActor.run {
+                    self.onError?("内置模型加载失败：\(error.localizedDescription)")
+                    self.running = false
+                }
+                return
+            }
+        }
+
+        // 2) 包里没有才联网下载
+        emitStatus("正在下载日语识别模型（约 217MB），请保持网络…")
         do {
             let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("WhisperModels", isDirectory: true)

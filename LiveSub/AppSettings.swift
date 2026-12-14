@@ -219,7 +219,7 @@ final class AppSettings: ObservableObject {
 
         pipEnabled = d.object(forKey: "pipEnabled") as? Bool ?? true
         useWhisper = d.object(forKey: "useWhisper") as? Bool ?? true
-        whisperModel = d.string(forKey: "whisperModel") ?? "small"
+        whisperModel = d.string(forKey: "whisperModel") ?? "openai_whisper-small_216MB"
         let pipScale = d.object(forKey: "pipFontScale") as? Double ?? 0
         pipFontScale = pipScale > 0 ? pipScale : 1
     }

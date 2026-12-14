@@ -60,15 +60,16 @@ struct SettingsView: View {
             Toggle("用本地 Whisper 模型识别", isOn: $settings.useWhisper)
                 .tint(Theme.accent)
             if settings.useWhisper {
-                Picker("模型大小", selection: $settings.whisperModel) {
-                    Text("small（约 250MB，够快）").tag("small")
-                    Text("large-v3（约 600MB，更准）").tag("large-v3")
+                HStack {
+                    Text("模型")
+                    Spacer()
+                    Text("small 量化版（已内置）").foregroundStyle(.secondary)
                 }
             }
         } header: {
             Text("识别引擎")
         } footer: {
-            Text("Whisper 模型存在 App 自己的沙盒里，不依赖系统「听写语言」，切到别的 App 也能继续识别。首次使用要联网下载，建议 WiFi。")
+            Text("Whisper 模型存在 App 自己的沙盒里，不依赖系统「听写语言」，切到别的 App 也能继续识别。模型已随安装包内置，无需下载。")
         }
         .listRowBackground(Theme.card)
     }

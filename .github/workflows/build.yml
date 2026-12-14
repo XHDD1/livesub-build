@@ -40,6 +40,24 @@ jobs:
           fi
           echo "proj=$PROJ" >> "$GITHUB_OUTPUT"
 
+      - name: 下载内置日语模型（small 量化版 217MB）
+        shell: bash
+        run: |
+          set -e
+          ROOT=$(dirname "${{ steps.prep.outputs.proj }}")
+          DEST="$ROOT/LiveSub/WhisperModel/openai_whisper-small_216MB"
+          BASE="https://huggingface.co/argmaxinc/whisperkit-coreml/resolve/main/openai_whisper-small_216MB"
+          FILES="config.json generation_config.json \
+          AudioEncoder.mlmodelc/coremldata.bin AudioEncoder.mlmodelc/metadata.json AudioEncoder.mlmodelc/model.mil AudioEncoder.mlmodelc/model.mlmodel AudioEncoder.mlmodelc/weights/weight.bin AudioEncoder.mlmodelc/analytics/coremldata.bin \
+          MelSpectrogram.mlmodelc/coremldata.bin MelSpectrogram.mlmodelc/metadata.json MelSpectrogram.mlmodelc/model.mil MelSpectrogram.mlmodelc/model.mlmodel MelSpectrogram.mlmodelc/weights/weight.bin MelSpectrogram.mlmodelc/analytics/coremldata.bin \
+          TextDecoder.mlmodelc/coremldata.bin TextDecoder.mlmodelc/metadata.json TextDecoder.mlmodelc/model.mil TextDecoder.mlmodelc/model.mlmodel TextDecoder.mlmodelc/weights/weight.bin TextDecoder.mlmodelc/analytics/coremldata.bin"
+          for f in $FILES; do
+            mkdir -p "$DEST/$(dirname "$f")"
+            curl -sSL --retry 3 -o "$DEST/$f" "$BASE/$f"
+          done
+          du -sh "$DEST"
+          ls -l "$DEST"
+
       - name: 解析 Swift Package 依赖（WhisperKit）
         shell: bash
         run: |

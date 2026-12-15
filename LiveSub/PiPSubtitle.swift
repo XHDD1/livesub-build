@@ -20,6 +20,14 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
     private let translationLabel = UILabel()
     private let originalLabel = UILabel()
     private let statusLabel = UILabel()
+    /// 极小的心跳角标：每秒跳一次。跳 = 窗口在实时刷新；不跳 = 画面被冻住了。
+    private let tickLabel = UILabel()
+
+    /// 最近一次要显示的内容，供窗口尺寸变化后重新排版用
+    private var lastOriginal = ""
+    private var lastTranslation = ""
+    private var lastStatus = ""
+    private var lastLaidOutSize: CGSize = .zero
 
     var bannerLines: Int = 2
     var fontScale: CGFloat = 1
@@ -62,21 +70,36 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
         statusLabel.textAlignment = .center
         statusLabel.font = UIFont.systemFont(ofSize: 16, weight: .medium)
 
+        tickLabel.textColor = UIColor(white: 1, alpha: 0.35)
+        tickLabel.font = UIFont.systemFont(ofSize: 13, weight: .regular)
+        tickLabel.textAlignment = .right
+        tickLabel.text = ""
+
         view.addSubview(statusLabel)
         view.addSubview(translationLabel)
         view.addSubview(originalLabel)
+        view.addSubview(tickLabel)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutLabels()
+        // 系统给的窗口尺寸出现变化时，必须按新框重新算字号，否则文字会一直按旧框裁着
+        guard view.bounds.size != lastLaidOutSize, view.bounds.width > 1 else { return }
+        lastLaidOutSize = view.bounds.size
+        render()
     }
 
     // MARK: 排版
 
     private func layoutLabels() {
-        let width = view.bounds.width
-        let height = view.bounds.height
+        // 视图还没拿到真实尺寸时，退回按画布尺寸排，绝不让标签停在 0 宽高点
+        var width = view.bounds.width
+        var height = view.bounds.height
+        if width < 2 || height < 2 {
+            width = canvas.width
+            height = canvas.height
+        }
         guard width > 1, height > 1 else { return }
 
         let pad: CGFloat = 12
@@ -87,6 +110,7 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
         statusLabel.frame = CGRect(x: pad, y: height - pad - statusH, width: width - pad * 2, height: statusH)
         translationLabel.frame = CGRect(x: pad, y: pad, width: width - pad * 2, height: mainH)
         originalLabel.frame = CGRect(x: pad, y: pad + mainH + 2, width: width - pad * 2, height: max(0, originalH))
+        tickLabel.frame = CGRect(x: width - pad - 90, y: height - pad - 16, width: 90, height: 16)
     }
 
     // MARK: 把文字「装进框里」
@@ -174,8 +198,20 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
     }
 
     func show(original: String, translation: String, status: String) {
-        let main = translation.isEmpty ? original : translation
-        let showOriginal = bilingual && !original.isEmpty && !translation.isEmpty
+        lastOriginal = original
+        lastTranslation = translation
+        lastStatus = status
+        render()
+    }
+
+    /// 每秒由控制器调用一次：角标数字跳动就说明这一帧是新的
+    func setTick(_ value: Int) {
+        tickLabel.text = value > 0 ? "⟳\(value)" : ""
+    }
+
+    private func render() {
+        let main = lastTranslation.isEmpty ? lastOriginal : lastTranslation
+        let showOriginal = bilingual && !lastOriginal.isEmpty && !lastTranslation.isEmpty
 
         // 先定显隐，再摆框（框高依赖显隐），最后按框算字号，顺序不能反
         translationLabel.isHidden = main.isEmpty
@@ -193,7 +229,7 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
         }
 
         if showOriginal {
-            originalLabel.attributedText = fittedText(original,
+            originalLabel.attributedText = fittedText(lastOriginal,
                                                      box: originalLabel.bounds.size,
                                                      maxSize: 22 * fontScale,
                                                      minFactor: 0.62,
@@ -202,7 +238,7 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
             originalLabel.attributedText = nil
         }
 
-        statusLabel.text = main.isEmpty ? (status.isEmpty ? "正在准备麦克风…" : status) : ""
+        statusLabel.text = main.isEmpty ? (lastStatus.isEmpty ? "正在准备麦克风…" : lastStatus) : ""
     }
 }
 
@@ -230,6 +266,9 @@ final class PiPSubtitleController: NSObject, ObservableObject {
     private var lastTranslation: String = ""
     private var lastContentAt: CFTimeInterval = 0
     private var started = false
+    /// 心跳计数：每秒 +1，显示在条子右下角，用来判断窗口是不是在实时刷新
+    private var tick = 0
+    private var logFile: URL?
 
     private override init() {
         super.init()
@@ -275,11 +314,14 @@ final class PiPSubtitleController: NSObject, ObservableObject {
         }
         startAttempts = 0
         started = true
+        tick = 0
+        log("start 画布=\(Int(banner.canvas.width))×\(Int(banner.canvas.height)) 真实尺寸=\(Int(banner.view.bounds.width))×\(Int(banner.view.bounds.height))")
         controller.startPictureInPicture()
         startHeartbeat()
     }
 
     func stop() {
+        log("stop")
         heartbeat?.invalidate()
         heartbeat = nil
         started = false
@@ -306,6 +348,7 @@ final class PiPSubtitleController: NSObject, ObservableObject {
         }
         lastOriginal = original
         lastTranslation = translation
+        log("update orig=\(original.count)字 「\(original.prefix(24))」 trans=\(translation.count)字 「\(translation.prefix(24))」")
         redraw()
     }
 
@@ -317,13 +360,38 @@ final class PiPSubtitleController: NSObject, ObservableObject {
 
     private func redraw() {
         banner.show(original: lastOriginal, translation: lastTranslation, status: statusText)
+        banner.setTick(tick)
     }
 
     private func startHeartbeat() {
         heartbeat?.invalidate()
         heartbeat = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self, self.started else { return }
+            self.tick += 1
             self.redraw()
+        }
+    }
+
+    /// 轻量日志：写到「文件」App 里能看到的 pip.log，条子卡住时靠它判断是没推新内容还是没刷新
+    private func log(_ line: String) {
+        if logFile == nil {
+            logFile = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("pip.log")
+        }
+        guard let logFile else { return }
+        let stamp = DateFormatter()
+        stamp.dateFormat = "HH:mm:ss"
+        let text = "\(stamp.string(from: Date())) \(line)\n"
+        guard let data = text.data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: logFile) {
+            defer { try? handle.close() }
+            // 超过 256KB 就重来，别撑大
+            if let size = try? handle.seekToEnd(), size > 262_144 {
+                try? handle.truncate(atOffset: 0)
+            }
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: logFile)
         }
     }
 }

@@ -28,6 +28,8 @@ final class SubtitleEngine: ObservableObject {
     private var fadeTask: Task<Void, Never>?
     private var lastFinalText: String = ""
     private var lastFinalAt: CFTimeInterval = 0
+    /// 最近一句已经译好的中文。新句子还在翻的时候拿它顶住，条子不会闪回日文
+    private var lastFinishedTranslation: String = ""
     private var pipTimer: Timer?
 
     // MARK: - 绑定
@@ -55,6 +57,7 @@ final class SubtitleEngine: ObservableObject {
         errorMessage = nil
         partialOriginal = ""
         lastFinalText = ""
+        lastFinishedTranslation = ""
 
         translator.configure(source: settings.sourceLanguageID, target: settings.targetLanguageID)
 
@@ -283,6 +286,7 @@ final class SubtitleEngine: ObservableObject {
             if let result {
                 self.lines[index].translation = result
                 self.lines[index].failed = false
+                self.lastFinishedTranslation = result
             } else {
                 self.lines[index].failed = true
             }
@@ -299,7 +303,7 @@ final class SubtitleEngine: ObservableObject {
         }
         previewTask?.cancel()
         previewTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? await Task.sleep(nanoseconds: 250_000_000)
             guard let self, !Task.isCancelled else { return }
             guard let mapped = await self.translate(text), !Task.isCancelled else { return }
             self.partialTranslation = mapped
@@ -365,11 +369,16 @@ final class SubtitleEngine: ObservableObject {
     // MARK: - 悬浮窗 / 画中画
 
     var pipContent: PiPContent {
+        // 优先显示「正在说的这句」；它还没译好时用上一句中文顶住，避免条子里闪回日文
         if !partialOriginal.isEmpty {
-            return PiPContent(original: partialOriginal, translation: partialTranslation)
+            let chinese = partialTranslation.isEmpty ? lastFinishedTranslation : partialTranslation
+            return PiPContent(original: partialOriginal, translation: chinese)
         }
-        let last = lines.last
-        return PiPContent(original: last?.original ?? "", translation: last?.translation ?? "")
+        if let last = lines.last {
+            let chinese = last.translation.isEmpty ? lastFinishedTranslation : last.translation
+            return PiPContent(original: last.original, translation: chinese)
+        }
+        return PiPContent(original: "", translation: lastFinishedTranslation)
     }
 
     private func pushPiP() {

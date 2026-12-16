@@ -64,7 +64,8 @@ struct SubtitleView: View {
         }
         .onChange(of: engine.pipContent) { _, content in
             PiPSubtitleController.shared.update(original: content.original,
-                                                translation: content.translation)
+                                                translation: content.translation,
+                                                previous: content.previous)
         }
         .onChange(of: settings.floatingLines) { _, _ in applyPiPStyle() }
         .onChange(of: settings.floatingFontSize) { _, _ in applyPiPStyle() }
@@ -397,8 +398,7 @@ struct SubtitleView: View {
         applyPiPStyle()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
             guard settings.pipEnabled else { return }
-            PiPSubtitleController.shared.update(original: engine.pipContent.original,
-                                                translation: engine.pipContent.translation)
+            pushPiPContent()
             PiPSubtitleController.shared.start()
         }
     }
@@ -409,8 +409,15 @@ struct SubtitleView: View {
         PiPSubtitleController.shared.configure(lines: settings.floatingLines,
                                                fontScale: scale,
                                                bilingual: settings.floatingBilingual)
-        PiPSubtitleController.shared.update(original: engine.pipContent.original,
-                                            translation: engine.pipContent.translation)
+        pushPiPContent()
+    }
+
+    /// 把「上一句 / 这一句」两行内容推进画中画
+    private func pushPiPContent() {
+        let content = engine.pipContent
+        PiPSubtitleController.shared.update(original: content.original,
+                                            translation: content.translation,
+                                            previous: content.previous)
     }
 
     private func togglePiP() {
@@ -423,8 +430,7 @@ struct SubtitleView: View {
             settings.pipEnabled = false
             show("已关闭画中画")
         } else {
-            PiPSubtitleController.shared.update(original: engine.pipContent.original,
-                                                translation: engine.pipContent.translation)
+            pushPiPContent()
             pip.start()
             settings.pipEnabled = true
             show("画中画已开启，可切到别的 App 叠加字幕")

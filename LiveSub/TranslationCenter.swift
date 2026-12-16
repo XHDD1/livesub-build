@@ -16,6 +16,7 @@ final class TranslationCenter: ObservableObject {
     private var currentKey: String = ""
     private var queue: [(text: String, continuation: CheckedContinuation<String, Error>)] = []
     private var pumping = false
+    private var prepared = false
 
     /// 语言对变了就重新配置，系统会加载 / 提示下载对应语言包
     func configure(source: String, target: String) {
@@ -33,6 +34,17 @@ final class TranslationCenter: ObservableObject {
     func attach(_ newSession: TranslationSession) {
         session = newSession
         pump()
+        // 语言包没下好时，第一次翻译会卡一两秒；开播前就让它准备好
+        if !prepared {
+            prepared = true
+            Task { try? await newSession.prepareTranslation() }
+        }
+    }
+
+    /// 片头预热：提前把语言包、模型加载掉，别等第一句台词现加载
+    func warmUp() {
+        guard let session else { return }
+        Task { try? await session.prepareTranslation() }
     }
 
     func translate(_ text: String) async throws -> String {

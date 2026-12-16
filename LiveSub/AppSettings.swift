@@ -121,6 +121,31 @@ enum AudioSourceKind: String, CaseIterable, Identifiable {
     }
 }
 
+/// 收音灵敏度（三档，对应拾音增益上限）
+enum MicSensitivity: Double, CaseIterable, Identifiable {
+    case standard = 1
+    case enhanced = 2
+    case strong = 3
+
+    var id: Double { rawValue }
+
+    var title: String {
+        switch self {
+        case .standard: return "标准"
+        case .enhanced: return "增强"
+        case .strong: return "强力"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .standard: return "外放音量正常时用。放大上限约 +9dB。"
+        case .enhanced: return "外放只开到一半左右时用，也适合普通室内追剧。放大上限约 +18dB。"
+        case .strong: return "外放很小声、或者户外采访那种远场人声。会把环境噪音一起放大，更容易误出字。放大上限约 +25dB。"
+        }
+    }
+}
+
 /// 全局设置，落在 UserDefaults 里
 @MainActor
 final class AppSettings: ObservableObject {
@@ -220,6 +245,20 @@ final class AppSettings: ObservableObject {
 
     private func persist(_ key: String, _ value: Any) {
         AppSettings.shared.set(value, forKey: key)
+    }
+
+    /// 收音灵敏度：界面用三档，底层仍存 gainBoost 的倍数，老数据自动归档
+    var micSensitivity: MicSensitivity {
+        get {
+            switch gainBoost {
+            case ..<1.5: return .standard
+            case ..<2.5: return .enhanced
+            default: return .strong
+            }
+        }
+        set {
+            gainBoost = newValue.rawValue
+        }
     }
 
     var sourceLanguage: SubtitleLanguage { SubtitleLanguage.find(sourceLanguageID) }

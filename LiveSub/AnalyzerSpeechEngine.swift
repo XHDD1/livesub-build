@@ -39,11 +39,24 @@ final class AnalyzerSpeechEngine {
     private var rawVolatile = ""
     private var commitTask: Task<Void, Never>?
 
-    /// 一句话最长多少字。没有标点时超过它就按软断点强制切开，
-    /// 不然字幕条会拿到一段几行长的文字，越接越长看不到最新内容。
-    private let maxRunChars = 30
-    /// 静音多久算一句说完
-    private let silenceCommit: UInt64 = 1_600_000_000
+    /// 一句话最长多少字。没有标点时超过它就按软断点强制切开。
+    /// 切得短一点，字幕才跟得上嘴。
+    private let maxRunChars = 15
+    /// 静音多久算一句说完。原来是 1.6 秒，等于白等一秒多，压到 0.7 秒。
+    private let silenceCommit: UInt64 = 700_000_000
+
+    /// 拾音增益上限（灵敏度档位决定）
+    private var maxMicGain: Float = 3
+    private var booster: MicBooster?
+
+    /// 灵敏度 → 最大放大倍数
+    static func maxGain(for sensitivity: Float) -> Float {
+        switch sensitivity {
+        case ..<1.5: return 3      // 标准：约 +9.5 dB
+        case ..<2.5: return 8      // 增强：约 +18 dB
+        default: return 18         // 强力：约 +25 dB（远场人声、外放很小声）
+        }
+    }
 
     // MARK: 支持性探测
 
@@ -57,9 +70,10 @@ final class AnalyzerSpeechEngine {
 
     // MARK: 启停
 
-    func start(localeID: String) {
+    func start(localeID: String, gain: Float = 1) {
         guard !running else { return }
         running = true
+        maxMicGain = Self.maxGain(for: gain)
         emittedEnd = 0
         rawVolatile = ""
 
@@ -95,6 +109,7 @@ final class AnalyzerSpeechEngine {
             tapInstalled = false
         }
         if audioEngine.isRunning { audioEngine.stop() }
+        booster = nil
 
         builder?.finish()
         builder = nil
@@ -232,6 +247,7 @@ final class AnalyzerSpeechEngine {
         if let analyzerFormat {
             converter = AVAudioConverter(from: format, to: analyzerFormat)
         }
+        booster = MicBooster(sampleRate: format.sampleRate, maxGain: maxMicGain)
 
         if tapInstalled {
             input.removeTap(onBus: 0)
@@ -253,6 +269,8 @@ final class AnalyzerSpeechEngine {
 
     private func feed(_ buffer: AVAudioPCMBuffer) {
         guard running, let builder else { return }
+        // 先做高通 / 噪声门 / 自动增益 / 限幅，再把声音交给识别器
+        booster?.process(buffer)
         reportLevel(of: buffer)
 
         guard let analyzerFormat, let converter else { return }
@@ -334,20 +352,128 @@ final class AnalyzerSpeechEngine {
             onStatus?("端侧识别中…")
         }
 
-        // 安静 1.6 秒 → 当前这句就当说完了，立刻送去翻译，不等系统给 final
+        // 安静 0.7 秒 → 当前这句就当说完了，立刻送去翻译，不等系统给 final。
+        // 但如果尾巴太短（一两个字），再等一轮，别把半句话切出去。
         commitTask?.cancel()
         commitTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: self?.silenceCommit ?? 1_600_000_000)
-            guard let self, !Task.isCancelled, self.running else { return }
-            await MainActor.run {
-                guard !self.rawVolatile.isEmpty else { return }
-                let all = Array(self.rawVolatile)
-                guard self.emittedEnd < all.count else { return }
-                let tail = String(all[self.emittedEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
-                self.emittedEnd = all.count
-                if !tail.isEmpty { self.onFinal?(tail) }
+            for attempt in 0..<3 {
+                try? await Task.sleep(nanoseconds: self?.silenceCommit ?? 700_000_000)
+                guard let self, !Task.isCancelled else { return }
+                let committed = await MainActor.run { () -> Bool in
+                    guard self.running, !self.rawVolatile.isEmpty else { return false }
+                    let all = Array(self.rawVolatile)
+                    guard self.emittedEnd < all.count else { return false }
+                    let tail = String(all[self.emittedEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !tail.isEmpty else { return false }
+                    // 太短的尾巴等一下，除非已经等够两轮
+                    if tail.count < 4, attempt < 2 { return false }
+                    self.emittedEnd = all.count
+                    self.onFinal?(tail)
+                    return true
+                }
+                if committed { return }
             }
         }
+    }
+}
+
+// MARK: - 外放声音增强
+
+/// 手机外放 → 空气 → 麦克风，这一圈下来电平很低，识别器容易把它当噪音。
+/// 这里在送进识别之前做四件事：
+/// 1. 高通（90Hz）滤掉空调、车流、桌面共振这类只占电平、不带人声信息的低频；
+/// 2. 噪声门：环境声明显低于人声时不放大，免得把底噪喂给识别器乱出字；
+/// 3. 自动增益：把人声拉到识别器舒服的电平，弱就多拉、强就少拉，并做平滑；
+/// 4. 软限幅：拉起来之后突然的大声不会爆音糊掉。
+///
+/// 注意：这里**没有**用系统的回声消除/语音通话模式。音源本身就是外放的声音，
+/// 开了回声消除等于把我们想听的内容当成回声消掉。
+final class MicBooster {
+
+    private var hpPrevIn: Float = 0
+    private var hpPrevOut: Float = 0
+    private let hpCoef: Float
+
+    /// 平滑后的电平包络
+    private var env: Float = 0
+    /// 底噪估计（只缓慢向下靠）
+    private var noiseFloor: Float = 0.0008
+    private var gain: Float = 1
+
+    /// 最大放大倍数，由灵敏度档位决定
+    let maxGain: Float
+    /// 目标电平（RMS），约 -26 dBFS
+    private let targetRMS: Float = 0.05
+
+    init(sampleRate: Float, maxGain: Float) {
+        let rate = max(sampleRate, 8000)
+        self.maxGain = max(1, maxGain)
+        let fc: Float = 90
+        let dt: Float = 1 / rate
+        let rc: Float = 1 / (2 * .pi * fc)
+        self.hpCoef = rc / (rc + dt)
+    }
+
+    func process(_ buffer: AVAudioPCMBuffer) {
+        guard let data = buffer.floatChannelData else { return }
+        let frames = Int(buffer.frameLength)
+        let channels = Int(buffer.format.channelCount)
+        guard frames > 0, channels > 0 else { return }
+
+        // 用第一声道估当前电平
+        let first = data[0]
+        var sum: Float = 0
+        for index in 0..<frames {
+            let value = first[index]
+            sum += value * value
+        }
+        let rms = sqrt(sum / Float(frames))
+
+        // 包络：涨得快、落得慢，避免一句话中间被压缩掉
+        env += (rms - env) * (rms > env ? 0.35 : 0.02)
+
+        // 底噪跟踪：往下靠得快，往上靠得极慢
+        if rms < noiseFloor {
+            noiseFloor += (rms - noiseFloor) * 0.05
+        } else {
+            noiseFloor += (rms - noiseFloor) * 0.0004
+        }
+        noiseFloor = max(noiseFloor, 1e-5)
+
+        // 噪声门：低于「底噪的 2.2 倍」就认为没人说话，不放大
+        let gate = max(noiseFloor * 2.2, 0.0012)
+        var desired: Float = 1
+        if env > gate {
+            desired = min(maxGain, max(1, targetRMS / max(env, 1e-5)))
+        }
+        gain += (desired - gain) * 0.25
+
+        // 高通 + 增益 + 软限幅（第一声道顺带更新滤波器状态）
+        for index in 0..<frames {
+            let input = first[index]
+            let filtered = hpCoef * (hpPrevOut + input - hpPrevIn)
+            hpPrevIn = input
+            hpPrevOut = filtered
+            first[index] = Self.limit(filtered * gain)
+        }
+
+        if channels > 1 {
+            let applied = gain
+            for channel in 1..<channels {
+                let samples = data[channel]
+                for index in 0..<frames {
+                    samples[index] = Self.limit(samples[index] * applied)
+                }
+            }
+        }
+    }
+
+    /// 0.7 以下原样通过，往上逐渐压，最后顶在 0.99，避免削出刺耳方波
+    private static func limit(_ value: Float) -> Float {
+        let magnitude = abs(value)
+        if magnitude <= 0.7 { return value }
+        let sign: Float = value < 0 ? -1 : 1
+        return sign * min(0.99, 0.7 + (magnitude - 0.7) * 0.35)
     }
 }
 

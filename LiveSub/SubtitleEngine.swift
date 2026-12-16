@@ -28,8 +28,10 @@ final class SubtitleEngine: ObservableObject {
     private var fadeTask: Task<Void, Never>?
     private var lastFinalText: String = ""
     private var lastFinalAt: CFTimeInterval = 0
-    /// 最近一句已经译好的中文。新句子还在翻的时候拿它顶住，条子不会闪回日文
-    private var lastFinishedTranslation: String = ""
+    /// 字幕条第二行：当前这一句（可能还在翻）
+    private var currentCN: String = ""
+    /// 字幕条第一行：上一句（已经翻完）
+    private var previousCN: String = ""
     private var pipTimer: Timer?
 
     // MARK: - 绑定
@@ -57,9 +59,12 @@ final class SubtitleEngine: ObservableObject {
         errorMessage = nil
         partialOriginal = ""
         lastFinalText = ""
-        lastFinishedTranslation = ""
+        currentCN = ""
+        previousCN = ""
 
         translator.configure(source: settings.sourceLanguageID, target: settings.targetLanguageID)
+        // 片头就把翻译语言包预热掉，别等第一句台词才现加载（那第一句会明显卡一下）
+        translator.warmUp()
 
 #if swift(>=6.2)
         if #available(iOS 26.0, *) {
@@ -112,7 +117,7 @@ final class SubtitleEngine: ObservableObject {
             }
         }
 
-        engine.start(localeID: localeID)
+        engine.start(localeID: localeID, gain: Float(settings?.gainBoost ?? 1))
         isRunning = true
         UIApplication.shared.isIdleTimerDisabled = true
         bumpActivity()
@@ -201,6 +206,9 @@ final class SubtitleEngine: ObservableObject {
         lines.removeAll()
         partialOriginal = ""
         partialTranslation = ""
+        currentCN = ""
+        previousCN = ""
+        pushPiP()
     }
 
     // MARK: - 识别结果
@@ -272,6 +280,12 @@ final class SubtitleEngine: ObservableObject {
         lastFinalText = trimmed
         lastFinalAt = now
 
+        // 这句正式成立：原来第二行的内容升到第一行，第二行腾出来等新译文
+        if !currentCN.isEmpty {
+            previousCN = currentCN
+            currentCN = ""
+        }
+
         let line = SubtitleLine(original: trimmed, isTranslating: true)
         lines.append(line)
         if lines.count > 120 { lines.removeFirst(lines.count - 120) }
@@ -286,7 +300,7 @@ final class SubtitleEngine: ObservableObject {
             if let result {
                 self.lines[index].translation = result
                 self.lines[index].failed = false
-                self.lastFinishedTranslation = result
+                self.currentCN = result
             } else {
                 self.lines[index].failed = true
             }
@@ -307,6 +321,7 @@ final class SubtitleEngine: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             guard let mapped = await self.translate(text), !Task.isCancelled else { return }
             self.partialTranslation = mapped
+            self.currentCN = mapped
             self.pushPiP()
         }
     }
@@ -369,22 +384,18 @@ final class SubtitleEngine: ObservableObject {
     // MARK: - 悬浮窗 / 画中画
 
     var pipContent: PiPContent {
-        // 优先显示「正在说的这句」；它还没译好时用上一句中文顶住，避免条子里闪回日文
-        if !partialOriginal.isEmpty {
-            let chinese = partialTranslation.isEmpty ? lastFinishedTranslation : partialTranslation
-            return PiPContent(original: partialOriginal, translation: chinese)
-        }
-        if let last = lines.last {
-            let chinese = last.translation.isEmpty ? lastFinishedTranslation : last.translation
-            return PiPContent(original: last.original, translation: chinese)
-        }
-        return PiPContent(original: "", translation: lastFinishedTranslation)
+        // 第一行永远是「上一句」，第二行永远是「这一句」
+        PiPContent(original: partialOriginal,
+                   translation: currentCN.isEmpty ? (partialTranslation) : currentCN,
+                   previous: previousCN)
     }
 
     private func pushPiP() {
         guard settings?.pipEnabled == true else { return }
         let content = pipContent
-        PiPSubtitleController.shared.update(original: content.original, translation: content.translation)
+        PiPSubtitleController.shared.update(original: content.original,
+                                            translation: content.translation,
+                                            previous: content.previous)
     }
 
     // MARK: - 导出

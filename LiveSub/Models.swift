@@ -68,6 +68,8 @@ struct SubtitleLanguage: Identifiable, Hashable {
 struct PiPContent: Equatable {
     var original: String = ""
     var translation: String = ""
+    /// 上一句已译完的中文，画中画第一行显示它
+    var previous: String = ""
 }
 
 enum LiveSubError: LocalizedError {    case translationNotReady

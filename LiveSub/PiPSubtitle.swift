@@ -14,34 +14,35 @@ struct PiPPreviewView: UIViewRepresentable {
 // MARK: - 画中画里显示的那个视图控制器
 
 /// 画中画的窗口里放的是**真正的 UIKit 视图**，不是画出来的视频帧。
-/// 好处：文字是活的 UILabel，系统字号、VoiceOver、按短语排版都能用，也不会出现整窗全黑。
+///
+/// 排版固定两行、**两行同一号字**：
+/// - 第一行：上一句（已经译完），颜色略暗，用来给上下文
+/// - 第二行：当前这句（可能就是正在翻译的半句），纯白，看得最清
+/// 这样短句不会只剩一行字加两块空白，长句也不会横着往右挤出去。
 final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewController {
 
-    private let translationLabel = UILabel()
-    private let originalLabel = UILabel()
+    private let topLabel = UILabel()
+    private let bottomLabel = UILabel()
     private let statusLabel = UILabel()
     /// 极小的心跳角标：每秒跳一次。跳 = 窗口在实时刷新；不跳 = 画面被冻住了。
     private let tickLabel = UILabel()
 
-    /// 最近一次要显示的内容，供窗口尺寸变化后重新排版用
     private var lastOriginal = ""
     private var lastTranslation = ""
+    private var lastPrevious = ""
     private var lastStatus = ""
     private var lastLaidOutSize: CGSize = .zero
 
     var bannerLines: Int = 2
     var fontScale: CGFloat = 1
-    var bilingual: Bool = true
+    /// 双语：第一行放日语原文，第二行放中文（此时不显示上一句）
+    var bilingual: Bool = false
 
-    /// 字幕条的画布尺寸：宽度固定，高度随字号 × 行数变化。
-    /// 中文一行放不下一句是常态，所以**至少留两行**，不跟用户设置里的 1 行死磕。
-    private var effectiveLines: Int { max(2, min(bannerLines, 4)) }
-
+    /// 字幕条的画布尺寸：宽度固定，高度两行 + 状态行。窗口形态保持不变。
     var canvas: CGSize {
         let mainSize = 34 * fontScale
-        let lines = CGFloat(effectiveLines)
         let subBlock = bilingual ? mainSize * 0.95 : 0
-        let height = 24 + lines * mainSize * 1.28 + subBlock + 26
+        let height = 24 + 2 * mainSize * 1.28 + subBlock + 26
         return CGSize(width: 960, height: max(190, height.rounded()))
     }
 
@@ -53,31 +54,29 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
         root.clipsToBounds = true
         view = root
 
-        // 中文字体默认黑体（PingFang），纯白字
-        translationLabel.textColor = .white
-        translationLabel.numberOfLines = 0
-        translationLabel.textAlignment = .center
-        // 中文没有空格，必须按字符换行，否则整句往右排、超出部分直接被裁掉
-        translationLabel.lineBreakMode = .byCharWrapping
-
-        originalLabel.textColor = UIColor(white: 1, alpha: 0.72)
-        originalLabel.numberOfLines = 2
-        originalLabel.textAlignment = .center
-        originalLabel.lineBreakMode = .byCharWrapping
+        for label in [topLabel, bottomLabel] {
+            label.numberOfLines = 1
+            label.textAlignment = .center
+            // 单行显示，超长我们自己缩字号 / 裁头部，交给系统截断会看不到最新的话
+            label.lineBreakMode = .byClipping
+            label.adjustsFontSizeToFitWidth = false
+        }
+        topLabel.textColor = UIColor(white: 1, alpha: 0.55)
+        bottomLabel.textColor = .white
 
         statusLabel.textColor = UIColor(white: 0.78, alpha: 1)
         statusLabel.numberOfLines = 2
         statusLabel.textAlignment = .center
         statusLabel.font = UIFont.systemFont(ofSize: 16, weight: .medium)
 
-        tickLabel.textColor = UIColor(white: 1, alpha: 0.35)
+        tickLabel.textColor = UIColor(white: 1, alpha: 0.32)
         tickLabel.font = UIFont.systemFont(ofSize: 13, weight: .regular)
         tickLabel.textAlignment = .right
         tickLabel.text = ""
 
         view.addSubview(statusLabel)
-        view.addSubview(translationLabel)
-        view.addSubview(originalLabel)
+        view.addSubview(topLabel)
+        view.addSubview(bottomLabel)
         view.addSubview(tickLabel)
     }
 
@@ -103,72 +102,48 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
         guard width > 1, height > 1 else { return }
 
         let pad: CGFloat = 12
-        let statusH: CGFloat = 20
-        let originalH = (bilingual && !originalLabel.isHidden) ? (22 * fontScale) * 1.5 : 0
-        let mainH = max(30, height - pad * 2 - statusH - originalH - 2)
+        let statusH: CGFloat = 18
+        let usable = max(40, height - pad * 2 - statusH - 2)
+        let rowH = usable / 2
 
+        topLabel.frame = CGRect(x: pad, y: pad, width: width - pad * 2, height: rowH)
+        bottomLabel.frame = CGRect(x: pad, y: pad + rowH, width: width - pad * 2, height: rowH)
         statusLabel.frame = CGRect(x: pad, y: height - pad - statusH, width: width - pad * 2, height: statusH)
-        translationLabel.frame = CGRect(x: pad, y: pad, width: width - pad * 2, height: mainH)
-        originalLabel.frame = CGRect(x: pad, y: pad + mainH + 2, width: width - pad * 2, height: max(0, originalH))
-        tickLabel.frame = CGRect(x: width - pad - 90, y: height - pad - 16, width: 90, height: 16)
+        tickLabel.frame = CGRect(x: width - pad - 80, y: height - pad - 15, width: 80, height: 14)
     }
 
-    // MARK: 把文字「装进框里」
+    // MARK: 单行适配
 
     private func mainFont(_ size: CGFloat) -> UIFont {
         UIFont(name: "PingFangSC-Semibold", size: size) ?? UIFont.systemFont(ofSize: size, weight: .bold)
     }
 
-    private func subFont(_ size: CGFloat) -> UIFont {
-        UIFont(name: "PingFangSC-Regular", size: size) ?? UIFont.systemFont(ofSize: size, weight: .regular)
+    private func textWidth(_ text: String, font: UIFont) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: font]).width
     }
 
-    private func paragraphStyle(_ lineSpacing: CGFloat) -> NSParagraphStyle {
-        let style = NSMutableParagraphStyle()
-        style.alignment = .center
-        // 中文按字符断行，绝不因为「一整个词」把整句排到右边外面去
-        style.lineBreakMode = .byCharWrapping
-        style.lineSpacing = lineSpacing
-        return style
-    }
+    /// 单行显示：先缩字号，缩到下限还放不下，就从**头部**裁掉旧内容，保住最新说的话。
+    private func fittedSingleLine(_ text: String,
+                                  width: CGFloat,
+                                  maxSize: CGFloat,
+                                  minFactor: CGFloat,
+                                  color: UIColor) -> NSAttributedString? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard width > 2, !trimmed.isEmpty else { return nil }
 
-    private func measuredHeight(_ text: String, font: UIFont, width: CGFloat) -> CGFloat {
-        guard width > 1, !text.isEmpty else { return 0 }
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .paragraphStyle: paragraphStyle(2)
-        ]
-        return (text as NSString).boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                                              options: [.usesLineFragmentOrigin, .usesFontLeading],
-                                              attributes: attributes, context: nil).height
-    }
-
-    /// 先缩字号；缩到最小还放不下，就从**头部**裁掉旧内容、保住最新的尾巴。
-    /// 看片时最要紧的是「刚说的那句」永远看得见。
-    private func fittedText(_ text: String,
-                            box: CGSize,
-                            maxSize: CGFloat,
-                            minFactor: CGFloat,
-                            isMain: Bool) -> NSAttributedString? {
-        guard box.width > 2, box.height > 2, !text.isEmpty else { return nil }
-        let fontAt: (CGFloat) -> UIFont = { isMain ? self.mainFont($0) : self.subFont($0) }
-        let minSize = max(12, maxSize * minFactor)
+        let minSize = max(14, maxSize * minFactor)
         var size = maxSize
-
-        while size > minSize {
-            if measuredHeight(text, font: fontAt(size), width: box.width) <= box.height + 0.5 { break }
+        while size > minSize, textWidth(trimmed, font: mainFont(size)) > width {
             size -= 1
         }
 
-        var content = text
-        if measuredHeight(content, font: fontAt(size), width: box.width) > box.height + 0.5 {
-            size = minSize
+        var content = trimmed
+        if textWidth(content, font: mainFont(size)) > width {
             var low = 1
             var high = content.count
             while low < high {
                 let mid = (low + high + 1) / 2
-                let candidate = "…" + String(content.suffix(mid))
-                if measuredHeight(candidate, font: fontAt(size), width: box.width) <= box.height + 0.5 {
+                if textWidth("…" + String(content.suffix(mid)), font: mainFont(size)) <= width {
                     low = mid
                 } else {
                     high = mid - 1
@@ -178,9 +153,8 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
         }
 
         return NSAttributedString(string: content, attributes: [
-            .font: fontAt(size),
-            .paragraphStyle: paragraphStyle(2),
-            .foregroundColor: isMain ? UIColor.white : UIColor(white: 1, alpha: 0.72)
+            .font: mainFont(size),
+            .foregroundColor: color
         ])
     }
 
@@ -190,16 +164,14 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
         bannerLines = lines
         self.fontScale = min(max(fontScale, 0.7), 1.8)
         self.bilingual = bilingual
-        // 行数交给框高和字号自适应去管，标签本身不限行，免得它自己截断
-        translationLabel.numberOfLines = 0
-        originalLabel.numberOfLines = 2
         view.setNeedsLayout()
         layoutLabels()
     }
 
-    func show(original: String, translation: String, status: String) {
+    func show(original: String, translation: String, previous: String, status: String) {
         lastOriginal = original
         lastTranslation = translation
+        lastPrevious = previous
         lastStatus = status
         render()
     }
@@ -210,35 +182,35 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
     }
 
     private func render() {
-        let main = lastTranslation.isEmpty ? lastOriginal : lastTranslation
-        let showOriginal = bilingual && !lastOriginal.isEmpty && !lastTranslation.isEmpty
+        let mainSize = 34 * fontScale
+        let cur = lastTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // 先定显隐，再摆框（框高依赖显隐），最后按框算字号，顺序不能反
-        translationLabel.isHidden = main.isEmpty
-        originalLabel.isHidden = !showOriginal
-        layoutLabels()
-
-        if main.isEmpty {
-            translationLabel.attributedText = nil
+        if bilingual {
+            // 双语模式：上行日语原文，下行中文
+            let jp = lastOriginal.trimmingCharacters(in: .whitespacesAndNewlines)
+            topLabel.attributedText = fittedSingleLine(jp, width: topLabel.bounds.width,
+                                                       maxSize: 24 * fontScale, minFactor: 0.62,
+                                                       color: UIColor(white: 1, alpha: 0.62))
+            bottomLabel.attributedText = fittedSingleLine(cur.isEmpty ? jp : cur,
+                                                          width: bottomLabel.bounds.width,
+                                                          maxSize: mainSize, minFactor: 0.62, color: .white)
+        } else if cur.isEmpty {
+            topLabel.attributedText = nil
+            bottomLabel.attributedText = nil
+        } else if lastPrevious.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // 还没有上一句：当前句先占第一行，免得只有下半行有字
+            topLabel.attributedText = fittedSingleLine(cur, width: topLabel.bounds.width,
+                                                       maxSize: mainSize, minFactor: 0.62, color: .white)
+            bottomLabel.attributedText = nil
         } else {
-            translationLabel.attributedText = fittedText(main,
-                                                         box: translationLabel.bounds.size,
-                                                         maxSize: 34 * fontScale,
-                                                         minFactor: 0.55,
-                                                         isMain: true)
+            topLabel.attributedText = fittedSingleLine(lastPrevious, width: topLabel.bounds.width,
+                                                       maxSize: mainSize, minFactor: 0.62,
+                                                       color: UIColor(white: 1, alpha: 0.55))
+            bottomLabel.attributedText = fittedSingleLine(cur, width: bottomLabel.bounds.width,
+                                                          maxSize: mainSize, minFactor: 0.62, color: .white)
         }
 
-        if showOriginal {
-            originalLabel.attributedText = fittedText(lastOriginal,
-                                                     box: originalLabel.bounds.size,
-                                                     maxSize: 22 * fontScale,
-                                                     minFactor: 0.62,
-                                                     isMain: false)
-        } else {
-            originalLabel.attributedText = nil
-        }
-
-        statusLabel.text = main.isEmpty ? (lastStatus.isEmpty ? "正在准备麦克风…" : lastStatus) : ""
+        statusLabel.text = cur.isEmpty ? (lastStatus.isEmpty ? "正在准备麦克风…" : lastStatus) : ""
     }
 }
 
@@ -264,6 +236,7 @@ final class PiPSubtitleController: NSObject, ObservableObject {
     private var statusText: String = ""
     private var lastOriginal: String = ""
     private var lastTranslation: String = ""
+    private var lastPrevious: String = ""
     private var lastContentAt: CFTimeInterval = 0
     private var started = false
     /// 心跳计数：每秒 +1，显示在条子右下角，用来判断窗口是不是在实时刷新
@@ -285,7 +258,7 @@ final class PiPSubtitleController: NSObject, ObservableObject {
         banner.loadViewIfNeeded()
         banner.preferredContentSize = banner.canvas
         banner.view.frame = CGRect(origin: .zero, size: banner.canvas)
-        banner.show(original: "", translation: "", status: "实时字幕就绪")
+        banner.show(original: "", translation: "", previous: "", status: "实时字幕就绪")
 
         let source = AVPictureInPictureController.ContentSource(
             activeVideoCallSourceView: hostView,
@@ -337,8 +310,8 @@ final class PiPSubtitleController: NSObject, ObservableObject {
         redraw()
     }
 
-    func update(original: String, translation: String) {
-        let empty = original.isEmpty && translation.isEmpty
+    func update(original: String, translation: String, previous: String = "") {
+        let empty = original.isEmpty && translation.isEmpty && previous.isEmpty
         if empty {
             // 空内容不许盖掉已有字幕：连续 8 秒没有新内容才允许清空
             let now = CACurrentMediaTime()
@@ -348,7 +321,8 @@ final class PiPSubtitleController: NSObject, ObservableObject {
         }
         lastOriginal = original
         lastTranslation = translation
-        log("update orig=\(original.count)字 「\(original.prefix(24))」 trans=\(translation.count)字 「\(translation.prefix(24))」")
+        lastPrevious = previous
+        log("update 前=\(previous.count)字 现=\(translation.count)字「\(translation.prefix(22))」")
         redraw()
     }
 
@@ -359,7 +333,8 @@ final class PiPSubtitleController: NSObject, ObservableObject {
     }
 
     private func redraw() {
-        banner.show(original: lastOriginal, translation: lastTranslation, status: statusText)
+        banner.show(original: lastOriginal, translation: lastTranslation,
+                    previous: lastPrevious, status: statusText)
         banner.setTick(tick)
     }
 

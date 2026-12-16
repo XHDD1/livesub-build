@@ -26,28 +26,26 @@ struct SettingsView: View {
 
     private var languageSection: some View {
         Section {
-            Picker("听什么语言", selection: $settings.sourceLanguageID) {
-                ForEach(SubtitleLanguage.all) { language in
-                    Text(language.title).tag(language.id)
-                }
+            HStack {
+                Label("日语", systemImage: "character.book.closed")
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("固定")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
             }
-            Picker("翻成什么语言", selection: $settings.targetLanguageID) {
-                ForEach(SubtitleLanguage.all) { language in
-                    Text(language.title).tag(language.id)
-                }
-            }
-            Button {
-                let source = settings.sourceLanguageID
-                settings.sourceLanguageID = settings.targetLanguageID
-                settings.targetLanguageID = source
-            } label: {
-                Label("对调语言", systemImage: "arrow.left.arrow.right")
-                    .foregroundStyle(Theme.accent)
+            HStack {
+                Label("简体中文", systemImage: "character.bubble")
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("译文")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
             }
         } header: {
             Text("语言")
         } footer: {
-            Text("默认日语 → 简体中文。语言切换后正在跑的听译会自动重启，不用手动停。")
+            Text("这个版本只做日语 → 简体中文这条链路，识别、断句、翻译都按日语调过，换成别的语言反而更差。")
         }
         .listRowBackground(Theme.card)
     }
@@ -147,6 +145,14 @@ struct SettingsView: View {
                     Text(engine.title).tag(engine)
                 }
             }
+            Picker("收音灵敏度", selection: $settings.micSensitivity) {
+                ForEach(MicSensitivity.allCases) { level in
+                    Text(level.title).tag(level)
+                }
+            }
+            Text(settings.micSensitivity.detail)
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
             Toggle("译文缓存（重复台词零延迟）", isOn: $settings.cacheTranslations)
             Toggle("带上一两句上下文翻译", isOn: $settings.useContext)
 

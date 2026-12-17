@@ -230,17 +230,15 @@ final class SubtitleEngine: ObservableObject {
     private func checkAudioSourceHealth() {
         guard isRunning, let settings, settings.audioSource == .system else { return }
         let listener = AudioPipeListener.shared
-        if listener.isReceiving {
-            broadcastWarningShown = false
-            if statusText.hasPrefix("没收到系统音频") {
-                statusText = "识别中（系统音频已接入）…"
-                PiPSubtitleController.shared.setStatus(statusText)
-            }
-        } else if !broadcastWarningShown, listener.lastPacketAt == 0 || CACurrentMediaTime() - listener.lastPacketAt > 5 {
-            // 只提示一次，免得和老引擎每秒刷的状态互相顶
-            broadcastWarningShown = true
-            statusText = "没收到系统音频：请在设置里点「开始屏幕广播」"
-            PiPSubtitleController.shared.setStatus(statusText)
+
+        // 一直把音频通道的收发统计摆在状态行上：看得见才知道断在哪一段
+        let detail = listener.diagnostics
+        let line = listener.isReceiving
+            ? "系统音频已接入 · \(detail)"
+            : "等系统音频 · \(detail)"
+        if statusText != line {
+            statusText = line
+            PiPSubtitleController.shared.setStatus(line)
         }
     }
 

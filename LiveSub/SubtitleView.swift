@@ -139,11 +139,10 @@ struct SubtitleView: View {
 
     private var modeRow: some View {
         HStack(spacing: 8) {
-            // 只保留麦克风：系统音频那条路要走控制中心广播，用户明确不要
             HStack(spacing: 6) {
-                Image(systemName: "mic.fill")
+                Image(systemName: settings.audioSource == .system ? "dot.radiowaves.left.and.right" : "mic.fill")
                     .font(.system(size: 11, weight: .semibold))
-                Text("麦克风")
+                Text(settings.audioSource.title)
                     .font(.system(size: 13, weight: .semibold))
             }
             .padding(.horizontal, 12)
@@ -169,8 +168,9 @@ struct SubtitleView: View {
 
     /// 端侧语言包缺失时给一个能跳系统设置的提示条
     private var needsOfflinePack: Bool {
+        // 只在「真的缺离线识别包」时提示；「端侧识别中」这类正常状态不该弹这条
         let t = engine.statusText + (engine.errorMessage ?? "")
-        return t.contains("离线包") || t.contains("端侧")
+        return t.contains("离线包") || t.contains("端侧不可用") || t.contains("端侧识别不可用")
     }
 
     private var offlinePackBanner: some View {

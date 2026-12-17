@@ -1,6 +1,7 @@
 import ReplayKit
 import AVFoundation
 import CoreMedia
+import QuartzCore
 
 /// 屏幕广播扩展：把「其他 App 正在播放的声音」抓下来送回主 App。
 ///
@@ -21,8 +22,18 @@ final class SampleHandler: RPBroadcastSampleHandler {
     /// 100ms 一片：延迟和 IO 次数的折中
     private let chunkLength = Int(AudioPipe.sampleRate / 10)
 
+    private var startedAt = CACurrentMediaTime()
+    private var lastHandshakeAt: CFTimeInterval = 0
+    private var sawAppAudio = false
+
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         pending.removeAll(keepingCapacity: true)
+        startedAt = CACurrentMediaTime()
+        sawAppAudio = false
+        lastHandshakeAt = 0
+        // 先打个招呼，主 App 那边就知道扩展活着
+        AudioPipe.sendHandshake()
+        lastHandshakeAt = CACurrentMediaTime()
         NSLog("[LiveSubBroadcast] 广播已开始")
     }
 
@@ -40,8 +51,20 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
-        // 只要 App 播放出来的声音。麦克风那条不用——就是要摆脱环境噪音。
-        guard sampleBufferType == .audioApp else { return }
+        // 主 App 可能晚于广播才起来，握手要隔一会儿补发一次，直到真收到 App 音频
+        if !sawAppAudio, CACurrentMediaTime() - lastHandshakeAt > 1.0 {
+            AudioPipe.sendHandshake()
+            lastHandshakeAt = CACurrentMediaTime()
+        }
+
+        // 优先要 App 播放出来的原声；有些播放器前几秒不出 audioApp，
+        // 那就用麦克风那条兜底，总比整段静音强。
+        let useApp = sampleBufferType == .audioApp
+        if useApp { sawAppAudio = true }
+        if !useApp {
+            guard sampleBufferType == .audioMic else { return }
+            guard !sawAppAudio, CACurrentMediaTime() - startedAt < 6 else { return }
+        }
         guard let pcm = makePCMBuffer(from: sampleBuffer) else { return }
         guard let samples = convert(pcm) else { return }
 

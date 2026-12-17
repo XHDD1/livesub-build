@@ -285,7 +285,7 @@ final class AnalyzerSpeechEngine {
             return
         }
         converter = nil
-        booster = MicBooster(sampleRate: format.sampleRate, maxGain: maxMicGain)
+        booster = MicBooster(sampleRate: Float(format.sampleRate), maxGain: maxMicGain)
 
         if tapInstalled {
             input.removeTap(onBus: 0)
@@ -367,15 +367,16 @@ final class AnalyzerSpeechEngine {
         guard let inputs = session.availableInputs,
               let builtIn = inputs.first(where: { $0.portType == .builtInMic }) else { return }
 
-        let suffix: String
+        // 系统给的是 orientation（底部 / 正面 / 背面 三路），不是字符串名字
+        let wanted: AVAudioSession.Orientation
         switch micPosition {
-        case "bottom": suffix = "Bottom"
-        case "front": suffix = "Front"
-        case "back": suffix = "Back"
+        case "bottom": wanted = .bottom
+        case "front": wanted = .front
+        case "back": wanted = .back
         default: return
         }
 
-        if let source = builtIn.dataSources?.first(where: { $0.dataSourceID.hasSuffix(suffix) }) {
+        if let source = builtIn.dataSources?.first(where: { $0.orientation == wanted }) {
             try? builtIn.setPreferredDataSource(source)
         }
         try? session.setPreferredInput(builtIn)

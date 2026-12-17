@@ -21,8 +21,15 @@ final class SubtitleEngine: ObservableObject {
     let translator = TranslationCenter()
 
     private let speech = SpeechEngine()
+    /// 端侧引擎句柄。存储类型用 AnyObject 兜着，因为「存储属性」不允许标 @available；
+    /// 真正的类型检查放在下面的计算属性里。
+    private var analyzerBox: AnyObject?
 #if compiler(>=6.2)
-    @available(iOS 26.0, *) private var analyzerEngine: AnalyzerSpeechEngine?
+    @available(iOS 26.0, *)
+    private var analyzerEngine: AnalyzerSpeechEngine? {
+        get { analyzerBox as? AnalyzerSpeechEngine }
+        set { analyzerBox = newValue }
+    }
 #endif
     private var settings: AppSettings?
     private var previewTask: Task<Void, Never>?

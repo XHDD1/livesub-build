@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import QuartzCore
 
 /// 主 App 与「屏幕广播扩展」之间的音频通道。
 ///

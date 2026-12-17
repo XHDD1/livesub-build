@@ -2,11 +2,12 @@ import ReplayKit
 import AVFoundation
 import CoreMedia
 
-/// 屏幕广播扩展：负责把「其他 App 正在播放的声音」抓下来。
+/// 屏幕广播扩展：把「其他 App 正在播放的声音」抓下来送回主 App。
 ///
-/// iOS 不允许第三方 App 内录系统音频，唯一合法通道就是 ReplayKit 的广播上传扩展。
-/// 这里只做最轻量的事：把拿到的 CMSampleBuffer 统一重采样到 16kHz 单声道，
-/// 攒够 100ms 就交给 AudioPipe 写进 App Group，识别和翻译都在主 App 里跑。
+/// iOS 不允许第三方 App 内录系统音频，唯一合法通道就是 ReplayKit 广播上传扩展。
+/// 这里只做最轻的活：把拿到的 CMSampleBuffer 统一重采样到 16kHz 单声道 Int16，
+/// 攒够 100ms 通过本地回环 UDP 发回主 App。识别和翻译全部在主 App 里跑，
+/// 扩展不加载模型、不做识别，免得撞上扩展那点可怜的内存上限。
 final class SampleHandler: RPBroadcastSampleHandler {
 
     private let targetFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32,
@@ -21,8 +22,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private let chunkLength = Int(AudioPipe.sampleRate / 10)
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
-        AudioPipe.purge()
-        AudioPipe.markActive(true)
+        pending.removeAll(keepingCapacity: true)
+        NSLog("[LiveSubBroadcast] 广播已开始")
     }
 
     override func broadcastPaused() {
@@ -30,17 +31,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func broadcastResumed() {
-        // 恢复时清掉可能积压的旧分片，避免主 App 拿到过期音频
-        AudioPipe.purge()
+        pending.removeAll(keepingCapacity: true)
     }
 
     override func broadcastFinished() {
         flush()
-        AudioPipe.markActive(false)
+        NSLog("[LiveSubBroadcast] 广播已结束")
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
-        guard sampleBufferType == .audioApp || sampleBufferType == .audioMic else { return }
+        // 只要 App 播放出来的声音。麦克风那条不用——就是要摆脱环境噪音。
+        guard sampleBufferType == .audioApp else { return }
         guard let pcm = makePCMBuffer(from: sampleBuffer) else { return }
         guard let samples = convert(pcm) else { return }
 
@@ -52,7 +53,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     private func flush() {
         guard !pending.isEmpty else { return }
-        AudioPipe.write(samples: pending)
+        AudioPipe.send(samples: pending)
         pending.removeAll(keepingCapacity: true)
     }
 

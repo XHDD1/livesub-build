@@ -19,7 +19,7 @@ final class AnalyzerSpeechEngine {
     var onError: ((String) -> Void)?
     var onStatus: ((String) -> Void)?
 
-    private let audioEngine = AVAudioEngine()
+    private var audioEngine = AVAudioEngine()
     private var analyzer: SpeechAnalyzer?
     private var transcriber: SpeechTranscriber?
     private var builder: AsyncStream<AnalyzerInput>.Continuation?
@@ -46,8 +46,25 @@ final class AnalyzerSpeechEngine {
     private let silenceCommit: UInt64 = 700_000_000
 
     /// 拾音增益上限（灵敏度档位决定）
-    private var maxMicGain: Float = 3
+    private var maxMicGain: Float = 18
     private var booster: MicBooster?
+    /// 拾音灵敏度档位（1/2/3），重连时要用同一个
+    private var gainSensitivity: Float = 2
+
+    // MARK: 系统音频 / 自愈相关
+    /// true = 音源是屏幕广播回传的系统音频（不碰麦克风）
+    private var externalAudio = false
+    private var localeID: String = "ja-JP"
+    private var micPosition: String = "auto"
+    /// 最近一次拿到识别结果的时间 / 最近一次电平不为零的时间
+    private var lastResultAt: CFTimeInterval = 0
+    private var lastAudibleAt: CFTimeInterval = 0
+    private var lastLevelValue: Float = 0
+    private var watchdog: Timer?
+    private var restarting = false
+    private var restartCount = 0
+    private var interruptionObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
 
     /// 灵敏度 → 最大放大倍数
     static func maxGain(for sensitivity: Float) -> Float {
@@ -70,18 +87,32 @@ final class AnalyzerSpeechEngine {
 
     // MARK: 启停
 
-    func start(localeID: String, gain: Float = 1) {
+    func start(localeID: String, gain: Float = 1, external: Bool = false, micPosition: String = "auto") {
         guard !running else { return }
         running = true
+        self.localeID = localeID
+        self.externalAudio = external
+        self.micPosition = micPosition
+        gainSensitivity = gain
         maxMicGain = Self.maxGain(for: gain)
         emittedEnd = 0
         rawVolatile = ""
+        lastResultAt = CACurrentMediaTime()
+        lastAudibleAt = 0
+        lastLevelValue = 0
+
+        observeAudioSession()
 
         SpeechEngine.requestSpeechPermission { [weak self] granted in
             guard let self else { return }
             guard granted else {
                 DispatchQueue.main.async { self.onError?("语音识别权限被拒绝：请到 设置 > 隐私与安全性 > 语音识别 打开。") }
                 self.running = false
+                return
+            }
+            // 系统音频模式不用麦克风，就别去要麦克风权限
+            if external {
+                Task { await self.begin(localeID: localeID) }
                 return
             }
             SpeechEngine.requestMicPermission { [weak self] micOK in
@@ -99,6 +130,9 @@ final class AnalyzerSpeechEngine {
     func stop() {
         guard running else { return }
         running = false
+        watchdog?.invalidate()
+        watchdog = nil
+        removeAudioSessionObservers()
         commitTask?.cancel()
         commitTask = nil
         resultsTask?.cancel()
@@ -217,20 +251,26 @@ final class AnalyzerSpeechEngine {
         }
 
         await MainActor.run {
-            self.onStatus?("端侧识别中…")
-            self.startAudio()
+            if self.externalAudio {
+                self.onStatus?("端侧识别中（等系统音频）…")
+            } else {
+                self.onStatus?("端侧识别中…")
+                self.startAudio()
+            }
+            self.startWatchdog()
         }
     }
 
     // MARK: 麦克风
 
     private func startAudio() {
-        guard running else { return }
+        guard running, !externalAudio else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .measurement, options: [.mixWithOthers, .defaultToSpeaker])
             try session.setPreferredIOBufferDuration(0.02)
             try session.setActive(true)
+            applyMicPosition()
         } catch {
             onError?("音频会话初始化失败：\(error.localizedDescription)")
             running = false
@@ -244,9 +284,7 @@ final class AnalyzerSpeechEngine {
             running = false
             return
         }
-        if let analyzerFormat {
-            converter = AVAudioConverter(from: format, to: analyzerFormat)
-        }
+        converter = nil
         booster = MicBooster(sampleRate: format.sampleRate, maxGain: maxMicGain)
 
         if tapInstalled {
@@ -269,11 +307,20 @@ final class AnalyzerSpeechEngine {
 
     private func feed(_ buffer: AVAudioPCMBuffer) {
         guard running, let builder else { return }
-        // 先做高通 / 噪声门 / 自动增益 / 限幅，再把声音交给识别器
-        booster?.process(buffer)
-        reportLevel(of: buffer)
+        if externalAudio {
+            // 系统音频是播放器自己的原声，不需要噪声门和增益
+            reportLevel(of: buffer)
+        } else {
+            // 先做高通 / 噪声门 / 自动增益 / 限幅，再把声音交给识别器
+            booster?.process(buffer)
+            reportLevel(of: buffer)
+        }
 
-        guard let analyzerFormat, let converter else { return }
+        guard let analyzerFormat else { return }
+        if converter == nil {
+            converter = AVAudioConverter(from: buffer.format, to: analyzerFormat)
+        }
+        guard let converter else { return }
         let ratio = analyzerFormat.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 64)
         guard let out = AVAudioPCMBuffer(pcmFormat: analyzerFormat, frameCapacity: capacity) else { return }
@@ -293,6 +340,146 @@ final class AnalyzerSpeechEngine {
         builder.yield(AnalyzerInput(buffer: out))
     }
 
+    // MARK: - 系统音频（广播扩展经回环 UDP 送来的 PCM）
+
+    /// 主 App 收到 16kHz 单声道 Int16 后调用
+    func pushExternal(samples: [Int16]) {
+        guard running, externalAudio, !samples.isEmpty else { return }
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                                         sampleRate: AudioPipe.sampleRate,
+                                         channels: 1,
+                                         interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format,
+                                            frameCapacity: AVAudioFrameCount(samples.count)) else { return }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        guard let channel = buffer.floatChannelData?[0] else { return }
+        for index in 0..<samples.count {
+            channel[index] = Float(samples[index]) / 32_767
+        }
+        feed(buffer)
+    }
+
+    // MARK: - 麦克风位置
+
+    private func applyMicPosition() {
+        guard micPosition != "auto" else { return }
+        let session = AVAudioSession.sharedInstance()
+        guard let inputs = session.availableInputs,
+              let builtIn = inputs.first(where: { $0.portType == .builtInMic }) else { return }
+
+        let suffix: String
+        switch micPosition {
+        case "bottom": suffix = "Bottom"
+        case "front": suffix = "Front"
+        case "back": suffix = "Back"
+        default: return
+        }
+
+        if let source = builtIn.dataSources?.first(where: { $0.dataSourceID.hasSuffix(suffix) }) {
+            try? builtIn.setPreferredDataSource(source)
+        }
+        try? session.setPreferredInput(builtIn)
+    }
+
+    // MARK: - 自愈：看门狗 + 中断/换线重连
+
+    /// 静音看门狗：15 秒没出任何结果、但耳朵听着是有声音的 → 认定会话僵死，整套重来
+    private func startWatchdog() {
+        watchdog?.invalidate()
+        guard !externalAudio else { return }
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self, self.running, !self.restarting else { return }
+            let now = CACurrentMediaTime()
+            // 只有「确实有声音进来」却「15 秒没出字」才判定会话僵死，
+            // 纯静音（片头没人说话、暂停中）不该触发重连
+            guard self.lastAudibleAt > 0, now - self.lastAudibleAt < 3 else { return }
+            guard now - self.lastResultAt > 15 else { return }
+            self.hardRestart(reason: "有声音但 15 秒没出字")
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        watchdog = timer
+    }
+
+    private func observeAudioSession() {
+        removeAudioSessionObservers()
+        let center = NotificationCenter.default
+        interruptionObserver = center.addObserver(forName: AVAudioSession.interruptionNotification,
+                                                 object: nil,
+                                                 queue: .main) { [weak self] note in
+            guard let self, self.running, !self.externalAudio else { return }
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .ended {
+                let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt).map(AVAudioSession.InterruptionOptions.init) ?? []
+                if options.contains(.shouldResume) {
+                    self.reopenMic(reason: "打断结束")
+                }
+            }
+        }
+        routeObserver = center.addObserver(forName: AVAudioSession.routeChangeNotification,
+                                           object: nil,
+                                           queue: .main) { [weak self] note in
+            guard let self, self.running, !self.externalAudio else { return }
+            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
+            if reason == .oldDeviceUnavailable || reason == .newDeviceAvailable {
+                self.reopenMic(reason: "输入设备变化")
+            }
+        }
+    }
+
+    private func removeAudioSessionObservers() {
+        let center = NotificationCenter.default
+        if let interruptionObserver { center.removeObserver(interruptionObserver) }
+        if let routeObserver { center.removeObserver(routeObserver) }
+        interruptionObserver = nil
+        routeObserver = nil
+    }
+
+    /// 轻重启：只重建音频这一层，分析器保持不动（最快，1 秒内恢复）
+    private func reopenMic(reason: String) {
+        guard running, !externalAudio, !restarting else { return }
+        restarting = true
+        onStatus?("拾音重连中（\(reason)）…")
+        if tapInstalled {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        if audioEngine.isRunning { audioEngine.stop() }
+        audioEngine = AVAudioEngine()
+        startAudio()
+        lastResultAt = CACurrentMediaTime()
+        restarting = false
+        // 音频会话可能还被别的 App 占着，起不来就隔一会儿整套重来
+        if !audioEngine.isRunning {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.hardRestart(reason: "麦克风没起来")
+            }
+        }
+    }
+
+    /// 重重启：连分析器一起重建（会话僵死时用）
+    private func hardRestart(reason: String) {
+        guard running, !restarting else { return }
+        guard restartCount < 6 else {
+            onStatus?("拾音反复中断，先手动停一下再开。")
+            return
+        }
+        restarting = true
+        restartCount += 1
+        onStatus?("正在自动重连识别（\(reason)）…")
+        let locale = localeID
+        let gain = gainSensitivity
+        let external = externalAudio
+        let position = micPosition
+        stop()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self else { return }
+            self.restarting = false
+            self.start(localeID: locale, gain: gain, external: external, micPosition: position)
+        }
+    }
+
     private func reportLevel(of buffer: AVAudioPCMBuffer) {
         let now = CACurrentMediaTime()
         guard now - lastLevelTime > 0.05 else { return }
@@ -304,7 +491,10 @@ final class AnalyzerSpeechEngine {
         for index in 0..<count { sum += data[index] * data[index] }
         let rms = sqrt(sum / Float(count))
         let db = 20 * log10(max(rms, 1e-7))
-        onLevel?(Float(max(0, min(1, (db + 55) / 55))))
+        let level = Float(max(0, min(1, (db + 55) / 55)))
+        lastLevelValue = level
+        if level > 0.12 { lastAudibleAt = CACurrentMediaTime() }
+        onLevel?(level)
     }
 
     // MARK: 结果处理（切句 → 整句 / 当前句）
@@ -316,6 +506,10 @@ final class AnalyzerSpeechEngine {
     private func handleResult(text: String, isFinal: Bool) {
         guard running else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            lastResultAt = CACurrentMediaTime()
+            restartCount = 0
+        }
 
         if isFinal {
             commitTask?.cancel()

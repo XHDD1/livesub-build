@@ -1,4 +1,5 @@
 import SwiftUI
+import ReplayKit
 
 struct SettingsView: View {
     @EnvironmentObject private var settings: AppSettings
@@ -54,8 +55,39 @@ struct SettingsView: View {
 
     private var audioSection: some View {
         Section {
-            Label("麦克风拾音（固定）", systemImage: "mic.fill")
-                .foregroundStyle(.white)
+            Picker("音源", selection: $settings.audioSource) {
+                ForEach(AudioSourceKind.allCases) { kind in
+                    Text(kind.title).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Text(settings.audioSource.detail)
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
+
+            if settings.audioSource == .system {
+                BroadcastPickerRow()
+            } else {
+                Picker("收音灵敏度", selection: $settings.micSensitivity) {
+                    ForEach(MicSensitivity.allCases) { level in
+                        Text(level.title).tag(level)
+                    }
+                }
+                Text(settings.micSensitivity.detail)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+
+                Picker("用哪路麦克风", selection: $settings.micPosition) {
+                    ForEach(MicPosition.allCases) { position in
+                        Text(position.title).tag(position)
+                    }
+                }
+                Text(settings.micPosition.detail)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+
             Button {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
@@ -67,7 +99,9 @@ struct SettingsView: View {
         } header: {
             Text("声音来源")
         } footer: {
-            Text("只有麦克风一条路：手机外放，App 麦克风拾音。系统音频那条要走控制中心手动广播，已按你的要求去掉。这里给个入口让你下载日语识别包，下完之后切到别的 App 字幕才不断。")
+            Text(settings.audioSource == .system
+                 ? "系统音频：点上面那个图标 → 在弹出来的面板里选「LiveSub 声音采集」→ 开始直播，然后切到迅雷放片。字幕跟音量无关，也没有回声和环境噪音。不看了就点状态栏红条停掉。\n\n注意：受版权保护（DRM）的片源可能抓到的是静音。"
+                 : "麦克风：手机外放，App 用麦克风听。灵敏度越高越能听清小声的台词，但环境噪音也会一起放大。平放桌上时可以试试换「正面麦」。")
         }
         .listRowBackground(Theme.card)
     }
@@ -248,4 +282,22 @@ struct SettingsView: View {
         }
         .listRowBackground(Theme.card)
     }
+}
+
+
+/// 系统的「开始直播」按钮。RPSystemBroadcastPickerView 是唯一能合法发起屏幕广播的入口，
+/// 而且必须真的挂进界面才能点。
+struct BroadcastPickerRow: UIViewRepresentable {
+
+    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 60, height: 60))
+        picker.showsMicrophoneButton = false
+        if let button = picker.subviews.compactMap({ $0 as? UIButton }).first {
+            button.imageView?.contentMode = .scaleAspectFit
+            button.tintColor = UIColor(Theme.accent)
+        }
+        return picker
+    }
+
+    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {}
 }

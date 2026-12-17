@@ -121,6 +121,35 @@ enum AudioSourceKind: String, CaseIterable, Identifiable {
     }
 }
 
+/// 用哪一路麦克风。iPhone 12 有三路：底部（插口旁）、正面（听筒旁）、背面（摄像头旁）。
+/// 平放桌上追剧时，朝上的那一路往往比底部那路干净得多。
+enum MicPosition: String, CaseIterable, Identifiable {
+    case auto
+    case bottom
+    case front
+    case back
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: return "自动"
+        case .bottom: return "底部麦"
+        case .front: return "正面麦"
+        case .back: return "背面麦"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .auto: return "交给系统挑。一般够用。"
+        case .bottom: return "手机竖着放、底部朝外时用。"
+        case .front: return "屏幕朝上平放桌上时，这一路离外放声最近。"
+        case .back: return "手机背面朝上（或夹在支架上）时用。"
+        }
+    }
+}
+
 /// 收音灵敏度（三档，对应拾音增益上限）
 enum MicSensitivity: Double, CaseIterable, Identifiable {
     case standard = 1
@@ -167,6 +196,7 @@ final class AppSettings: ObservableObject {
     @Published var autoFadeSeconds: Double { didSet { persist("autoFadeSeconds", autoFadeSeconds) } }
     @Published var autoFadeHides: Bool { didSet { persist("autoFadeHides", autoFadeHides) } }
     @Published var gainBoost: Double { didSet { persist("gainBoost", gainBoost) } }
+    @Published var micPosition: MicPosition { didSet { persist("micPosition", micPosition.rawValue) } }
     @Published var typewriterEffect: Bool { didSet { persist("typewriterEffect", typewriterEffect) } }
 
     // 速度 / 准确度
@@ -213,7 +243,8 @@ final class AppSettings: ObservableObject {
         autoFadeHides = d.object(forKey: "autoFadeHides") as? Bool ?? true
         typewriterEffect = d.object(forKey: "typewriterEffect") as? Bool ?? true
         let gain = d.object(forKey: "gainBoost") as? Double ?? 0
-        gainBoost = gain > 0 ? min(max(gain, 1), 3) : 1
+        gainBoost = gain > 0 ? min(max(gain, 1), 3) : 2
+        micPosition = MicPosition(rawValue: d.string(forKey: "micPosition") ?? "") ?? .auto
 
         recognitionEngine = RecognitionEngine(rawValue: d.string(forKey: "recognitionEngine") ?? "") ?? .onDevice
         audioSource = AudioSourceKind(rawValue: d.string(forKey: "audioSource") ?? "") ?? .microphone

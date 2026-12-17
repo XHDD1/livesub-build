@@ -117,7 +117,19 @@ final class SubtitleEngine: ObservableObject {
             }
         }
 
-        engine.start(localeID: localeID, gain: Float(settings?.gainBoost ?? 1))
+        let usingSystemAudio = settings?.audioSource == .system
+        if usingSystemAudio {
+            let listener = AudioPipeListener.shared
+            listener.onSamples = { [weak engine] samples in
+                engine?.pushExternal(samples: samples)
+            }
+            listener.start()
+        }
+
+        engine.start(localeID: localeID,
+                     gain: Float(settings?.gainBoost ?? 1),
+                     external: usingSystemAudio,
+                     micPosition: settings?.micPosition.rawValue ?? "auto")
         isRunning = true
         UIApplication.shared.isIdleTimerDisabled = true
         bumpActivity()
@@ -153,7 +165,7 @@ final class SubtitleEngine: ObservableObject {
                      phrases: settings.phrases,
                      gain: Float(settings.gainBoost),
                      preferOnDevice: settings.recognitionEngine == .onDevice,
-                     feed: settings.audioSource.feed)
+                     feed: .microphone)
         isRunning = true
         UIApplication.shared.isIdleTimerDisabled = true
         bumpActivity()
@@ -166,13 +178,18 @@ final class SubtitleEngine: ObservableObject {
         PiPSubtitleController.shared.start()
         pipTimer?.invalidate()
         pipTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.pushPiP() }
+            Task { @MainActor in
+                self?.pushPiP()
+                self?.checkAudioSourceHealth()
+            }
         }
     }
 
     func stop() {
         pipTimer?.invalidate()
         pipTimer = nil
+        AudioPipeListener.shared.onSamples = nil
+        AudioPipeListener.shared.stop()
 #if swift(>=6.2)
         if #available(iOS 26.0, *) {
             analyzerEngine?.stop()
@@ -188,6 +205,25 @@ final class SubtitleEngine: ObservableObject {
         partialTranslation = ""
         PiPSubtitleController.shared.stop()
         finishRunning()
+    }
+
+    /// 系统音频模式下盯一眼：广播没开 / 抓不到声音时给出明确提示，别让人干等
+    private func checkAudioSourceHealth() {
+        guard isRunning, let settings, settings.audioSource == .system else { return }
+        guard #available(iOS 26.0, *) else { return }
+#if swift(>=6.2)
+        guard analyzerEngine != nil else { return }
+#endif
+        let listener = AudioPipeListener.shared
+        if listener.isReceiving {
+            if statusText.hasPrefix("等系统音频") || statusText.hasPrefix("没收到系统音频") {
+                statusText = "端侧识别中（系统音频已接入）…"
+                PiPSubtitleController.shared.setStatus(statusText)
+            }
+        } else if statusText.hasPrefix("端侧识别中") {
+            statusText = "没收到系统音频：请在设置里点「开始屏幕广播」"
+            PiPSubtitleController.shared.setStatus(statusText)
+        }
     }
 
     func restart() {

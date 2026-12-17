@@ -341,7 +341,7 @@ final class SpeechEngine {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
             guard let self, self.isRunning, self.feed == .broadcast else { return }
-            guard AudioPipe.isBroadcastActive else {
+            guard AudioPipeListener.shared.isReceiving else {
                 self.onError?("系统音频还没接上。请下拉打开控制中心，长按「录屏」按钮，选 LiveSub 并开始广播，然后回到这里重新点开始。")
                 return
             }
@@ -364,7 +364,7 @@ final class SpeechEngine {
 
     private func pumpOnce() {
         guard isRunning, feed == .broadcast else { return }
-        let samples = AudioPipe.drain()
+        let samples = AudioPipeListener.shared.drain()
         guard !samples.isEmpty, let buffer = makePipeBuffer(from: samples) else { return }
         lock.lock()
         let current = request

@@ -122,7 +122,7 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
         (text as NSString).size(withAttributes: [.font: font]).width
     }
 
-    /// 单行显示：先缩字号，缩到下限还放不下，就从**头部**裁掉旧内容，保住最新说的话。
+    /// 单行显示：字号固定不变；放不下就从**头部**裁掉旧内容，保住最新说的话。
     private func fittedSingleLine(_ text: String,
                                   width: CGFloat,
                                   maxSize: CGFloat,
@@ -131,11 +131,10 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard width > 2, !trimmed.isEmpty else { return nil }
 
-        let minSize = max(14, maxSize * minFactor)
-        var size = maxSize
-        while size > minSize, textWidth(trimmed, font: mainFont(size)) > width {
-            size -= 1
-        }
+        // 字号一律用给定的固定值，绝不按内容长短缩放——
+        // 之前逐行缩字号，长句变 28 号、短句 34 号，看片时字忽大忽小，很跳。
+        // 放不下的部分直接从头部裁掉加省略号，宁可少几个字，也不换字号。
+        let size = maxSize
 
         var content = trimmed
         if textWidth(content, font: mainFont(size)) > width {
@@ -189,25 +188,25 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
             // 双语模式：上行日语原文，下行中文
             let jp = lastOriginal.trimmingCharacters(in: .whitespacesAndNewlines)
             topLabel.attributedText = fittedSingleLine(jp, width: topLabel.bounds.width,
-                                                       maxSize: 24 * fontScale, minFactor: 0.62,
+                                                       maxSize: mainSize * 0.86, minFactor: 1,
                                                        color: UIColor(white: 1, alpha: 0.62))
             bottomLabel.attributedText = fittedSingleLine(cur.isEmpty ? jp : cur,
                                                           width: bottomLabel.bounds.width,
-                                                          maxSize: mainSize, minFactor: 0.62, color: .white)
+                                                          maxSize: mainSize, minFactor: 1, color: .white)
         } else if cur.isEmpty {
             topLabel.attributedText = nil
             bottomLabel.attributedText = nil
         } else if lastPrevious.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // 还没有上一句：当前句先占第一行，免得只有下半行有字
             topLabel.attributedText = fittedSingleLine(cur, width: topLabel.bounds.width,
-                                                       maxSize: mainSize, minFactor: 0.62, color: .white)
+                                                       maxSize: mainSize, minFactor: 1, color: .white)
             bottomLabel.attributedText = nil
         } else {
             topLabel.attributedText = fittedSingleLine(lastPrevious, width: topLabel.bounds.width,
-                                                       maxSize: mainSize, minFactor: 0.62,
+                                                       maxSize: mainSize, minFactor: 1,
                                                        color: UIColor(white: 1, alpha: 0.55))
             bottomLabel.attributedText = fittedSingleLine(cur, width: bottomLabel.bounds.width,
-                                                          maxSize: mainSize, minFactor: 0.62, color: .white)
+                                                          maxSize: mainSize, minFactor: 1, color: .white)
         }
 
         statusLabel.text = cur.isEmpty ? (lastStatus.isEmpty ? "正在准备麦克风…" : lastStatus) : ""

@@ -342,7 +342,7 @@ final class SpeechEngine {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
             guard let self, self.isRunning, self.feed == .broadcast else { return }
             guard AudioPipeListener.shared.isReceiving else {
-                self.onError?("系统音频还没接上。请下拉打开控制中心，长按「录屏」按钮，选 LiveSub 并开始广播，然后回到这里重新点开始。")
+                self.onError?("没收到系统音频。请回 App 的设置页，点「开始屏幕广播」那个图标，选「LiveSub 声音采集」，再回来点开始。")
                 return
             }
         }

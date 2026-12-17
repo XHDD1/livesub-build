@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UIKit
+import AVFoundation
 
 /// 把「听」和「译」串起来：麦克风 → 识别 → 断句 → 翻译 → 字幕
 @MainActor
@@ -20,7 +21,7 @@ final class SubtitleEngine: ObservableObject {
     let translator = TranslationCenter()
 
     private let speech = SpeechEngine()
-#if swift(>=6.2)
+#if compiler(>=6.2)
     @available(iOS 26.0, *) private var analyzerEngine: AnalyzerSpeechEngine?
 #endif
     private var settings: AppSettings?
@@ -33,6 +34,8 @@ final class SubtitleEngine: ObservableObject {
     /// 字幕条第一行：上一句（已经翻完）
     private var previousCN: String = ""
     private var pipTimer: Timer?
+    /// 系统音频没接上时的提示只弹一次
+    private var broadcastWarningShown = false
 
     // MARK: - 绑定
 
@@ -66,7 +69,7 @@ final class SubtitleEngine: ObservableObject {
         // 片头就把翻译语言包预热掉，别等第一句台词才现加载（那第一句会明显卡一下）
         translator.warmUp()
 
-#if swift(>=6.2)
+#if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             let localeID = settings.sourceLanguageID
             Task { @MainActor in
@@ -84,7 +87,7 @@ final class SubtitleEngine: ObservableObject {
         startWithSystemRecognizer(settings: settings)
     }
 
-#if swift(>=6.2)
+#if compiler(>=6.2)
     /// iOS 26+：端侧 SpeechAnalyzer，资源由 App 自己下载，不怕系统没有日语包
     @available(iOS 26.0, *)
     private func startWithAnalyzer(localeID: String) {
@@ -119,6 +122,7 @@ final class SubtitleEngine: ObservableObject {
 
         let usingSystemAudio = settings?.audioSource == .system
         if usingSystemAudio {
+            SilentKeeper.shared.start()
             let listener = AudioPipeListener.shared
             listener.onSamples = { [weak engine] samples in
                 engine?.pushExternal(samples: samples)
@@ -161,11 +165,18 @@ final class SubtitleEngine: ObservableObject {
             }
         }
 
+        let usingSystemAudio = settings.audioSource == .system
+        if usingSystemAudio {
+            // 广播回来的 PCM 由 AudioPipeListener 收，老引擎的 pump 从 drain() 取
+            AudioPipeListener.shared.onSamples = nil
+            AudioPipeListener.shared.start()
+        }
+
         speech.start(localeID: settings.sourceLanguageID,
                      phrases: settings.phrases,
                      gain: Float(settings.gainBoost),
                      preferOnDevice: settings.recognitionEngine == .onDevice,
-                     feed: .microphone)
+                     feed: settings.audioSource.feed)
         isRunning = true
         UIApplication.shared.isIdleTimerDisabled = true
         bumpActivity()
@@ -190,7 +201,8 @@ final class SubtitleEngine: ObservableObject {
         pipTimer = nil
         AudioPipeListener.shared.onSamples = nil
         AudioPipeListener.shared.stop()
-#if swift(>=6.2)
+        SilentKeeper.shared.stop()
+#if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             analyzerEngine?.stop()
             analyzerEngine = nil
@@ -210,17 +222,16 @@ final class SubtitleEngine: ObservableObject {
     /// 系统音频模式下盯一眼：广播没开 / 抓不到声音时给出明确提示，别让人干等
     private func checkAudioSourceHealth() {
         guard isRunning, let settings, settings.audioSource == .system else { return }
-        guard #available(iOS 26.0, *) else { return }
-#if swift(>=6.2)
-        guard analyzerEngine != nil else { return }
-#endif
         let listener = AudioPipeListener.shared
         if listener.isReceiving {
-            if statusText.hasPrefix("等系统音频") || statusText.hasPrefix("没收到系统音频") {
-                statusText = "端侧识别中（系统音频已接入）…"
+            broadcastWarningShown = false
+            if statusText.hasPrefix("没收到系统音频") {
+                statusText = "识别中（系统音频已接入）…"
                 PiPSubtitleController.shared.setStatus(statusText)
             }
-        } else if statusText.hasPrefix("端侧识别中") {
+        } else if !broadcastWarningShown, listener.lastPacketAt == 0 || CACurrentMediaTime() - listener.lastPacketAt > 5 {
+            // 只提示一次，免得和老引擎每秒刷的状态互相顶
+            broadcastWarningShown = true
             statusText = "没收到系统音频：请在设置里点「开始屏幕广播」"
             PiPSubtitleController.shared.setStatus(statusText)
         }
@@ -442,5 +453,64 @@ final class SubtitleEngine: ObservableObject {
             let tail = line.translation.isEmpty ? "" : "\n\(line.translation)"
             return head + tail
         }.joined(separator: "\n\n")
+    }
+}
+
+
+/// 系统音频模式下主 App 自己没有音频会话，切到别的 App 几秒就会被挂起，
+/// 识别跟着一起停。这里放一条几乎听不见的音轨把进程吊住（Info.plist 已声明 audio 后台模式）。
+final class SilentKeeper {
+
+    static let shared = SilentKeeper()
+
+    private var player: AVAudioPlayer?
+
+    private init() {}
+
+    func start() {
+        if let player {
+            if !player.isPlaying { player.play() }
+            return
+        }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
+
+        let sampleRate = 8000
+        let frames = sampleRate
+        var data = Data()
+        func append32(_ value: UInt32) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        func append16(_ value: UInt16) {
+            var little = value.littleEndian
+            withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: Array("RIFF".utf8))
+        append32(UInt32(36 + frames * 2))
+        data.append(contentsOf: Array("WAVEfmt ".utf8))
+        append32(16)
+        append16(1)
+        append16(1)
+        append32(UInt32(sampleRate))
+        append32(UInt32(sampleRate * 2))
+        append16(2)
+        append16(16)
+        data.append(contentsOf: Array("data".utf8))
+        append32(UInt32(frames * 2))
+        data.append(Data(count: frames * 2))
+
+        guard let created = try? AVAudioPlayer(data: data) else { return }
+        created.numberOfLoops = -1
+        created.volume = 0.001
+        created.prepareToPlay()
+        created.play()
+        player = created
+    }
+
+    func stop() {
+        player?.stop()
+        player = nil
     }
 }

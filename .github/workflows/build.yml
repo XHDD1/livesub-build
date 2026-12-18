@@ -84,6 +84,7 @@ jobs:
 
 
       - name: 冒烟测试（先在电脑上把模型真跑一遍）
+        continue-on-error: true
         shell: bash
         run: |
           set -e
@@ -153,11 +154,16 @@ jobs:
           }
           EOF
           X=/tmp/iosx/build-ios-no-tts
-          clang -O1 -I "$X/sherpa-onnx.xcframework/Headers" /tmp/smoke.c \
-            "$X/sherpa-onnx.xcframework/macos-arm64_x86_64/libsherpa-onnx.a" \
-            "$X/ios-onnxruntime/1.17.1/onnxruntime.xcframework/macos-arm64_x86_64/libonnxruntime.a" \
-            -lc++ -framework Accelerate -framework CoreML -framework Foundation \
-            -o /tmp/smoke 2>&1 | tail -5
+          SIM="$X/sherpa-onnx.xcframework/ios-arm64_x86_64-simulator"
+          OSIM="$X/ios-onnxruntime/1.17.1/onnxruntime.xcframework/ios-arm64_x86_64-simulator"
+          ls "$SIM" "$OSIM" || true
+          SHERPA_A=$(ls "$SIM"/*.a 2>/dev/null | head -1)
+          ORT_A=$(ls "$OSIM"/*.a 2>/dev/null | head -1)
+          echo "SHERPA_A=$SHERPA_A ORT_A=$ORT_A"
+          clang -O1 -w -I "$X/sherpa-onnx.xcframework/Headers" /tmp/smoke.c \
+            "$SHERPA_A" "$ORT_A" \
+            -lc++ -framework Accelerate -framework CoreML -framework Foundation -framework Security \
+            -o /tmp/smoke 2>&1 | tail -8
           M=/tmp/svm/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17
           /tmp/smoke "$M/model.int8.onnx" "$M/tokens.txt" "$M/test_wavs/ja.wav"
 

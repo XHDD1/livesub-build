@@ -87,7 +87,7 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          set -e
+          set -eo pipefail
           cat > /tmp/smoke.c <<'EOF'
           #include "sherpa-onnx/c-api/c-api.h"
           #include <stdio.h>
@@ -163,9 +163,11 @@ jobs:
           clang -O1 -w -I "$X/sherpa-onnx.xcframework/Headers" /tmp/smoke.c \
             "$SHERPA_A" "$ORT_A" \
             -lc++ -framework Accelerate -framework CoreML -framework Foundation -framework Security \
-            -o /tmp/smoke 2>&1 | tail -8
+            -o /tmp/smoke
+          echo "clang done"
           M=/tmp/svm/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17
           /tmp/smoke "$M/model.int8.onnx" "$M/tokens.txt" "$M/test_wavs/ja.wav"
+          echo "smoke exit=$?"
 
       - name: 编译（不做代码签名）
         shell: bash

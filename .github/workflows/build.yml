@@ -75,12 +75,91 @@ jobs:
           cp /tmp/iosx/build-ios-no-tts/sherpa-onnx.xcframework/ios-arm64/sherpa-onnx.a "$ROOT/LiveSub/Vendor/libsherpa-onnx.a"
           cp /tmp/iosx/build-ios-no-tts/ios-onnxruntime/1.17.1/onnxruntime.xcframework/ios-arm64/onnxruntime.a "$ROOT/LiveSub/Vendor/libonnxruntime.a"
           cp /tmp/iosx/build-ios-no-tts/sherpa-onnx.xcframework/Headers/sherpa-onnx/c-api/c-api.h "$ROOT/LiveSub/SherpaHeaders/sherpa-onnx/c-api/"
-          curl -fL --retry 3 --max-time 600 -o /tmp/mo.tar.bz2 \
-            https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-ja-quantized-2026-02-27.tar.bz2
-          mkdir -p /tmp/mom && tar -xjf /tmp/mo.tar.bz2 -C /tmp/mom
-          M=/tmp/mom/sherpa-onnx-moonshine-tiny-ja-quantized-2026-02-27
-          cp "$M/encoder_model.ort" "$M/decoder_model_merged.ort" "$M/tokens.txt" "$ROOT/LiveSub/models/"
+          curl -fL --retry 3 --max-time 900 -o /tmp/sv.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+          mkdir -p /tmp/svm && tar -xjf /tmp/sv.tar.bz2 -C /tmp/svm
+          M=/tmp/svm/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17
+          cp "$M/model.int8.onnx" "$M/tokens.txt" "$ROOT/LiveSub/models/"
           du -sh "$ROOT/LiveSub/Vendor" "$ROOT/LiveSub/models"
+
+
+      - name: 冒烟测试（先在电脑上把模型真跑一遍）
+        shell: bash
+        run: |
+          set -e
+          cat > /tmp/smoke.c <<'EOF'
+          #include "sherpa-onnx/c-api/c-api.h"
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+
+          static float *load_wav(const char *path, int *n, int *sr) {
+            FILE *f = fopen(path, "rb");
+            if (!f) { printf("no file %s\n", path); return NULL; }
+            unsigned char h[44];
+            if (fread(h, 1, 44, f) != 44) { fclose(f); return NULL; }
+            *sr = h[24] | (h[25] << 8) | (h[26] << 16) | (h[27] << 24);
+            int bits = h[34] | (h[35] << 8);
+            int dataSize = h[40] | (h[41] << 8) | (h[42] << 16) | (h[43] << 24);
+            if (bits != 16 || *sr != 16000) { printf("wav not 16k/16bit: %d %d\n", *sr, bits); fclose(f); return NULL; }
+            int count = dataSize / 2;
+            short *raw = (short *)malloc(dataSize);
+            if (fread(raw, 1, dataSize, f) != (size_t)dataSize) { fclose(f); free(raw); return NULL; }
+            fclose(f);
+            float *out = (float *)malloc(sizeof(float) * count);
+            for (int i = 0; i < count; ++i) out[i] = raw[i] / 32768.0f;
+            free(raw);
+            *n = count;
+            return out;
+          }
+
+          int main(int argc, char **argv) {
+            const char *model = argv[1];
+            const char *tokens = argv[2];
+            const char *wav = argv[3];
+
+            SherpaOnnxOfflineRecognizerConfig config;
+            memset(&config, 0, sizeof(config));
+            config.feat_config.sample_rate = 16000;
+            config.feat_config.feature_dim = 80;
+            config.model_config.sense_voice.model = model;
+            config.model_config.sense_voice.language = "ja";
+            config.model_config.sense_voice.use_itn = 1;
+            config.model_config.tokens = tokens;
+            config.model_config.num_threads = 2;
+            config.model_config.provider = "cpu";
+            config.model_config.debug = 0;
+            config.decoding_method = "greedy_search";
+            config.max_active_paths = 4;
+
+            const SherpaOnnxOfflineRecognizer *rec = SherpaOnnxCreateOfflineRecognizer(&config);
+            if (!rec) { printf("SMOKE FAIL: recognizer NULL\n"); return 1; }
+
+            int n = 0, sr = 0;
+            float *samples = load_wav(wav, &n, &sr);
+            if (!samples) { printf("SMOKE FAIL: wav\n"); return 1; }
+
+            const SherpaOnnxOfflineStream *stream = SherpaOnnxCreateOfflineStream(rec);
+            SherpaOnnxAcceptWaveformOffline(stream, sr, samples, n);
+            SherpaOnnxDecodeOfflineStream(rec, stream);
+            const SherpaOnnxOfflineRecognizerResult *r = SherpaOnnxGetOfflineStreamResult(stream);
+            printf("SMOKE TEXT: %s\n", (r && r->text) ? r->text : "(empty)");
+            SherpaOnnxDestroyOfflineRecognizerResult(r);
+            SherpaOnnxDestroyOfflineStream(stream);
+            SherpaOnnxDestroyOfflineRecognizer(rec);
+            free(samples);
+            printf("SMOKE OK\n");
+            return 0;
+          }
+          EOF
+          X=/tmp/iosx/build-ios-no-tts
+          clang -O1 -I "$X/sherpa-onnx.xcframework/Headers" /tmp/smoke.c \
+            "$X/sherpa-onnx.xcframework/macos-arm64_x86_64/libsherpa-onnx.a" \
+            "$X/ios-onnxruntime/1.17.1/onnxruntime.xcframework/macos-arm64_x86_64/libonnxruntime.a" \
+            -lc++ -framework Accelerate -framework CoreML -framework Foundation \
+            -o /tmp/smoke 2>&1 | tail -5
+          M=/tmp/svm/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17
+          /tmp/smoke "$M/model.int8.onnx" "$M/tokens.txt" "$M/test_wavs/ja.wav"
 
       - name: 编译（不做代码签名）
         shell: bash

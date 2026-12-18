@@ -33,8 +33,8 @@ final class SherpaMicEngine {
     private let frameLength = 1_600
     private let silenceRMS: Float = 0.004
     private let silenceNeedFrames = 5          // 0.5 秒没声 → 收句
-    private let previewInterval: CFTimeInterval = 0.7
-    private let maxSegmentSeconds: Double = 6  // 一句攒太久就强制收
+    private let previewInterval: CFTimeInterval = 0.8
+    private let maxSegmentSeconds: Double = 5  // 一句攒太久就强制收
 
     // MARK: - 启动
 
@@ -82,8 +82,7 @@ final class SherpaMicEngine {
     }
 
     private func loadRecognizer() -> Bool {
-        guard let encoder = modelPath("encoder_model", "ort"),
-              let decoder = modelPath("decoder_model_merged", "ort"),
+        guard let model = modelPath("model.int8", "onnx"),
               let tokens = modelPath("tokens", "txt") else {
             onError?("安装包里没找到识别模型，请重新装一次。")
             return false
@@ -92,9 +91,9 @@ final class SherpaMicEngine {
         var config = SherpaOnnxOfflineRecognizerConfig()
         config.feat_config.sample_rate = Int32(sampleRate)
         config.feat_config.feature_dim = 80
-        config.model_config.moonshine.encoder = Self.dup(encoder)
-        config.model_config.moonshine.uncached_decoder = Self.dup(decoder)
-        config.model_config.moonshine.cached_decoder = Self.dup(decoder)
+        config.model_config.sense_voice.model = Self.dup(model)
+        config.model_config.sense_voice.language = Self.dup("ja")
+        config.model_config.sense_voice.use_itn = 1
         config.model_config.tokens = Self.dup(tokens)
         config.model_config.num_threads = 2
         config.model_config.provider = Self.dup("cpu")

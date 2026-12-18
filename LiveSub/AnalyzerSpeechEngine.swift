@@ -2,6 +2,7 @@
 import Foundation
 import AVFoundation
 import Speech
+import QuartzCore
 
 /// iOS 26 的 SpeechAnalyzer / SpeechTranscriber 端侧流式识别。
 ///
@@ -44,6 +45,8 @@ final class AnalyzerSpeechEngine {
     private let maxRunChars = 15
     /// 静音多久算一句说完。原来是 1.6 秒，等于白等一秒多，压到 0.7 秒。
     private let silenceCommit: UInt64 = 700_000_000
+    /// 当前这句是从什么时候开始攒的，用来兜底「攒太久没人提交」
+    private var runStartedAt: CFTimeInterval = 0
 
     /// 拾音增益上限（灵敏度档位决定）
     private var maxMicGain: Float = 18
@@ -520,6 +523,7 @@ final class AnalyzerSpeechEngine {
                 ? String(chars[emittedEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
                 : ""
             emittedEnd = 0
+            runStartedAt = 0
             rawVolatile = ""
             if !rest.isEmpty { onFinal?(rest) }
             return
@@ -528,6 +532,13 @@ final class AnalyzerSpeechEngine {
         guard !trimmed.isEmpty else { return }
         rawVolatile = trimmed
         let chars = Array(trimmed)
+        // 识别器偶尔会把前面识别过的字改写、让文本变短。这时如果硬夹游标，
+        // 会一直认为「这句话早就发完了」，既不发临时结果也不提交，窗口就静止好几秒。
+        // 所以一旦变短就直接重新对齐。
+        if chars.count < emittedEnd {
+            emittedEnd = 0
+            runStartedAt = 0
+        }
         emittedEnd = min(emittedEnd, chars.count)
 
         let (pieces, consumed) = SentenceSegmenter.cut(trimmed, maxRun: maxRunChars)
@@ -541,9 +552,19 @@ final class AnalyzerSpeechEngine {
             ? String(chars[emittedEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
             : ""
         if !rest.isEmpty {
+            if runStartedAt == 0 { runStartedAt = CACurrentMediaTime() }
             onPartial?(rest)
             onStatus?("端侧识别中 · 当前句 \(rest.count) 字")
+
+            // 这句话攒着不提交超过 2 秒（既没撞到字数上限、也没等到静音），
+            // 就先切一段送出去：宁可翻半句，也别让字幕条钉在那儿不动。
+            if rest.count >= 6, CACurrentMediaTime() - runStartedAt >= 2.0 {
+                emittedEnd = chars.count
+                runStartedAt = 0
+                onFinal?(rest)
+            }
         } else {
+            runStartedAt = 0
             onStatus?("端侧识别中…")
         }
 

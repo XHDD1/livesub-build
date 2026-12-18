@@ -14,7 +14,14 @@ final class TranslationCenter: ObservableObject {
 
     private var session: TranslationSession?
     private var currentKey: String = ""
-    private var queue: [(text: String, continuation: CheckedContinuation<String, Error>)] = []
+    private struct Job {
+        let text: String
+        let priority: Bool
+        let continuation: CheckedContinuation<String, Error>
+    }
+    private var queue: [Job] = []
+    /// 队列里还有几笔没翻完，预览层据此决定「这次先别排了」
+    var pendingCount: Int { queue.count }
     private var pumping = false
     private var prepared = false
 
@@ -47,7 +54,8 @@ final class TranslationCenter: ObservableObject {
         Task { try? await session.prepareTranslation() }
     }
 
-    func translate(_ text: String) async throws -> String {
+    /// - Parameter priority: 整句字幕传 true，会插到预览前面；预览传 false。
+    func translate(_ text: String, priority: Bool = false) async throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
 
@@ -61,7 +69,7 @@ final class TranslationCenter: ObservableObject {
         guard session != nil else { throw LiveSubError.translationNotReady }
 
         return try await withCheckedThrowingContinuation { continuation in
-            queue.append((trimmed, continuation))
+            queue.append(Job(text: trimmed, priority: priority, continuation: continuation))
             pump()
         }
     }
@@ -74,7 +82,9 @@ final class TranslationCenter: ObservableObject {
             guard let self else { return }
             while !self.queue.isEmpty {
                 guard let session = self.session else { break }
-                let job = self.queue.removeFirst()
+                // 整句优先：队列里只要还有正式字幕，就先翻它，预览往后排
+                let index = self.queue.firstIndex(where: { $0.priority }) ?? 0
+                let job = self.queue.remove(at: index)
                 do {
                     let response = try await session.translate(job.text)
                     job.continuation.resume(returning: response.targetText)

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import QuartzCore
 import UIKit
 import AVFoundation
 
@@ -32,7 +33,8 @@ final class SubtitleEngine: ObservableObject {
     }
 #endif
     private var settings: AppSettings?
-    private var previewTask: Task<Void, Never>?
+    private var previewInFlight = false
+    private var previewPending: String?
     private var fadeTask: Task<Void, Never>?
     private var lastFinalText: String = ""
     private var lastFinalAt: CFTimeInterval = 0
@@ -216,8 +218,7 @@ final class SubtitleEngine: ObservableObject {
         }
 #endif
         speech.stop()
-        previewTask?.cancel()
-        previewTask = nil
+        previewPending = nil
         fadeTask?.cancel()
         fadeTask = nil
         dimmed = false
@@ -322,8 +323,7 @@ final class SubtitleEngine: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         partialOriginal = ""
         partialTranslation = ""
-        previewTask?.cancel()
-        previewTask = nil
+        previewPending = nil
 
         guard !trimmed.isEmpty else { return }
         // 只挡「同一句在极短时间里重复上报」，不挡真的重复台词（日语里「はい」「そうか」太常见了）
@@ -347,7 +347,7 @@ final class SubtitleEngine: ObservableObject {
         let id = line.id
         Task { [weak self] in
             guard let self else { return }
-            let result = await self.translate(trimmed)
+            let result = await self.translate(trimmed, priority: true)
             guard let index = self.lines.firstIndex(where: { $0.id == id }) else { return }
             if let result {
                 self.lines[index].translation = result
@@ -361,26 +361,57 @@ final class SubtitleEngine: ObservableObject {
         }
     }
 
-    /// 说话过程中，停顿 0.4 秒就给一段「预览译文」，让对方感觉几乎没有延迟
+    /// 说话过程中不断刷「当前这句的预览译文」。
+    /// 以前是每来新字就 cancel 上一个任务再睡 250ms —— 识别引擎几十毫秒就来一次，
+    /// 任务永远睡不完，预览基本产不出来，窗口就一直停在上一句。
+    /// 现在改成：同时只跑一个翻译，翻的过程中只记住「最新的那句话」，翻完立刻补翻最新的。
     private func schedulePreviewTranslation(for text: String) {
         guard let settings, settings.translatePartialPreview else {
             partialTranslation = ""
             return
         }
-        previewTask?.cancel()
-        previewTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            guard let self, !Task.isCancelled else { return }
-            guard let mapped = await self.translate(text), !Task.isCancelled else { return }
-            self.partialTranslation = mapped
-            self.currentCN = mapped
-            self.pushPiP()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return }
+        previewPending = trimmed
+        guard !previewInFlight else { return }
+        previewInFlight = true
+        Task { [weak self] in
+            await self?.drainPreview()
         }
+    }
+
+    private func drainPreview() async {
+        guard settings?.translatePartialPreview == true else {
+            previewInFlight = false
+            previewPending = nil
+            return
+        }
+        while let text = previewPending {
+            previewPending = nil
+            guard text.count >= 2 else { break }
+            // 正式字幕已经堆了两句以上就别插队了，等它翻完
+            guard translator.pendingCount < 2 else {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                continue
+            }
+            let started = CACurrentMediaTime()
+            let mapped = await translate(text, priority: false)
+            if let mapped, !mapped.isEmpty {
+                partialTranslation = mapped
+                pushPiP()
+            }
+            // 两次预览之间留个最小间隔，别让画中画窗口的字抖成一片
+            let spent = CACurrentMediaTime() - started
+            if spent < 0.45 {
+                try? await Task.sleep(nanoseconds: UInt64((0.45 - spent) * 1_000_000_000))
+            }
+        }
+        previewInFlight = false
     }
 
     // MARK: - 翻译
 
-    func translate(_ text: String) async -> String? {
+    func translate(_ text: String, priority: Bool = true) async -> String? {
         guard let settings else { return nil }
 
         let styleKey = "\(settings.translatorKind.rawValue)-\(settings.translationStyle.rawValue)"
@@ -400,7 +431,7 @@ final class SubtitleEngine: ObservableObject {
         switch settings.translatorKind {
         case .apple:
             do {
-                result = try await translator.translate(text)
+                result = try await translator.translate(text, priority: priority)
             } catch {
                 if !settings.apiKey.isEmpty,
                    let fallback = try? await RemoteTranslator.translate(text, settings: settings, context: context) {

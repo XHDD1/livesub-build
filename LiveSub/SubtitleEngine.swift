@@ -195,7 +195,7 @@ final class SubtitleEngine: ObservableObject {
         guard settings.pipEnabled else { return }
         PiPSubtitleController.shared.start()
         pipTimer?.invalidate()
-        pipTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        pipTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.pushPiP()
                 self?.checkAudioSourceHealth()
@@ -436,10 +436,18 @@ final class SubtitleEngine: ObservableObject {
     // MARK: - 悬浮窗 / 画中画
 
     var pipContent: PiPContent {
-        // 第一行永远是「上一句」，第二行永远是「这一句」
-        PiPContent(original: partialOriginal,
-                   translation: currentCN.isEmpty ? (partialTranslation) : currentCN,
-                   previous: previousCN)
+        // 关键：和 App 内那张卡片用同一份数据（lines）。
+        // 以前第二行取 currentCN、它同时被「预览译文」和「整句译文」写，句与句交接时会空一拍，
+        // 窗口看着就是「一下卡一下」。现在直接读 App 内已经显示出来的译文，两边永远一致。
+        var current = ""
+        var previous = ""
+        if let last = lines.last { current = last.translation }
+        if current.isEmpty { current = partialTranslation }
+        if lines.count >= 2 { previous = lines[lines.count - 2].translation }
+        if previous.isEmpty { previous = previousCN }
+        // 两行一模一样就只留第二行，避免重复
+        if !previous.isEmpty, previous == current { previous = "" }
+        return PiPContent(original: partialOriginal, translation: current, previous: previous)
     }
 
     private func pushPiP() {

@@ -247,7 +247,8 @@ final class AppSettings: ObservableObject {
         micPosition = MicPosition(rawValue: d.string(forKey: "micPosition") ?? "") ?? .auto
 
         recognitionEngine = RecognitionEngine(rawValue: d.string(forKey: "recognitionEngine") ?? "") ?? .onDevice
-        audioSource = AudioSourceKind(rawValue: d.string(forKey: "audioSource") ?? "") ?? .microphone
+        // 系统音频那条路先收起来：这台机器的签名条件下不折腾它，一律麦克风
+        audioSource = .microphone
         cacheTranslations = d.object(forKey: "cacheTranslations") as? Bool ?? true
         useContext = d.object(forKey: "useContext") as? Bool ?? true
 

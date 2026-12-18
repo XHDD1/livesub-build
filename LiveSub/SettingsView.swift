@@ -55,38 +55,26 @@ struct SettingsView: View {
 
     private var audioSection: some View {
         Section {
-            Picker("音源", selection: $settings.audioSource) {
-                ForEach(AudioSourceKind.allCases) { kind in
-                    Text(kind.title).tag(kind)
+            Label("麦克风拾音", systemImage: "mic.fill")
+                .foregroundStyle(.white)
+
+            Picker("收音灵敏度", selection: $settings.micSensitivity) {
+                ForEach(MicSensitivity.allCases) { level in
+                    Text(level.title).tag(level)
                 }
             }
-            .pickerStyle(.segmented)
-
-            Text(settings.audioSource.detail)
+            Text(settings.micSensitivity.detail)
                 .font(.footnote)
                 .foregroundStyle(Theme.secondaryText)
 
-            if settings.audioSource == .system {
-                BroadcastPickerRow()
-            } else {
-                Picker("收音灵敏度", selection: $settings.micSensitivity) {
-                    ForEach(MicSensitivity.allCases) { level in
-                        Text(level.title).tag(level)
-                    }
+            Picker("用哪路麦克风", selection: $settings.micPosition) {
+                ForEach(MicPosition.allCases) { position in
+                    Text(position.title).tag(position)
                 }
-                Text(settings.micSensitivity.detail)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.secondaryText)
-
-                Picker("用哪路麦克风", selection: $settings.micPosition) {
-                    ForEach(MicPosition.allCases) { position in
-                        Text(position.title).tag(position)
-                    }
-                }
-                Text(settings.micPosition.detail)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.secondaryText)
             }
+            Text(settings.micPosition.detail)
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
 
             Button {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -99,9 +87,7 @@ struct SettingsView: View {
         } header: {
             Text("声音来源")
         } footer: {
-            Text(settings.audioSource == .system
-                 ? "系统音频：点上面那个图标 → 在弹出来的面板里选「LiveSub 声音采集」→ 开始直播，然后切到迅雷放片。字幕跟音量无关，也没有回声和环境噪音。不看了就点状态栏红条停掉。\n\n注意：受版权保护（DRM）的片源可能抓到的是静音。"
-                 : "麦克风：手机外放，App 用麦克风听。灵敏度越高越能听清小声的台词，但环境噪音也会一起放大。平放桌上时可以试试换「正面麦」。")
+            Text("麦克风：手机外放，App 用麦克风听。灵敏度越高越能听清小声的台词，但环境噪音也会一起放大。手机平放桌上追剧时，可以试试换成「正面麦」。")
         }
         .listRowBackground(Theme.card)
     }

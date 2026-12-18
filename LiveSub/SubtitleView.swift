@@ -315,16 +315,6 @@ struct SubtitleView: View {
             levelBar
             statusLine
 
-            if settings.audioSource == .system, engine.isRunning {
-                HStack(spacing: 8) {
-                    BroadcastPickerRow()
-                        .frame(width: 40, height: 40)
-                    Text("开始屏幕广播")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Theme.secondaryText)
-                }
-            }
-
             Button {
                 toggle()
             } label: {
@@ -380,12 +370,7 @@ struct SubtitleView: View {
 
     private var hint: String {
         if !engine.isRunning {
-            return settings.audioSource == .system
-                ? "开始后切到视频 App，底部黑条会自动出字幕"
-                : "麦克风模式：手机靠近声源，外放音量调大一些"
-        }
-        if settings.audioSource == .system, !AudioPipeListener.shared.isReceiving {
-            return "还没收到系统音频：点下面那个图标开始屏幕广播"
+            return "麦克风模式：手机靠近声源，外放音量调大一些"
         }
         return "在听，字幕会一句一句落下来"
     }

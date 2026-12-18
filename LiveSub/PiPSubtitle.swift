@@ -194,8 +194,17 @@ final class SubtitleBannerViewController: AVPictureInPictureVideoCallViewControl
                                                           width: bottomLabel.bounds.width,
                                                           maxSize: mainSize, minFactor: 1, color: .white)
         } else if cur.isEmpty {
-            topLabel.attributedText = nil
-            bottomLabel.attributedText = nil
+            // 句与句之间：上一句留在第一行别动，第二行留白，等新的一句进来。
+            // 以前这里会把两行清空，窗口于是「空一下、再跳出下一句」，看着就是卡。
+            if lastPrevious.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                topLabel.attributedText = nil
+                bottomLabel.attributedText = nil
+            } else {
+                topLabel.attributedText = fittedSingleLine(lastPrevious, width: topLabel.bounds.width,
+                                                           maxSize: mainSize, minFactor: 1,
+                                                           color: UIColor(white: 1, alpha: 0.55))
+                bottomLabel.attributedText = nil
+            }
         } else if lastPrevious.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // 还没有上一句：当前句先占第一行，免得只有下半行有字
             topLabel.attributedText = fittedSingleLine(cur, width: topLabel.bounds.width,
@@ -314,14 +323,16 @@ final class PiPSubtitleController: NSObject, ObservableObject {
         if empty {
             // 空内容不许盖掉已有字幕：连续 8 秒没有新内容才允许清空
             let now = CACurrentMediaTime()
-            if lastContentAt > 0, now - lastContentAt < 8 { return }
+            if lastContentAt > 0, now - lastContentAt < 1.2 { return }
         } else {
             lastContentAt = CACurrentMediaTime()
+        }
+        if original == lastOriginal, translation == lastTranslation, previous == lastPrevious {
+            return
         }
         lastOriginal = original
         lastTranslation = translation
         lastPrevious = previous
-        log("update 前=\(previous.count)字 现=\(translation.count)字「\(translation.prefix(22))」")
         redraw()
     }
 

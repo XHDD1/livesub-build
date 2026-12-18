@@ -284,16 +284,19 @@ final class PiPSubtitleController: NSObject, ObservableObject {
             return
         }
         guard controller.isPictureInPicturePossible else {
-            if startAttempts < 10 {
-                startAttempts += 1
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.start() }
-            } else {
-                startAttempts = 0
-                message = "画中画没起来：让本页面在屏幕上停留一两秒再试"
+            // 系统在「刚启动、界面还在布局、App 刚回前台」这些时刻都会短时间返回 false，
+            // 以前只重试 4 秒就放弃，画中画于是整场都没起来。现在退避着一直试到成功。
+            message = "画中画准备中…（若一直不出现，把本页面留在前台一两秒）"
+            guard startAttempts < 60 else { return }
+            startAttempts += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let self, self.started || self.startAttempts > 0 else { return }
+                self.start()
             }
             return
         }
         startAttempts = 0
+        message = nil
         started = true
         tick = 0
         log("start 画布=\(Int(banner.canvas.width))×\(Int(banner.canvas.height)) 真实尺寸=\(Int(banner.view.bounds.width))×\(Int(banner.view.bounds.height))")
@@ -302,6 +305,8 @@ final class PiPSubtitleController: NSObject, ObservableObject {
     }
 
     func stop() {
+        startAttempts = 0
+        message = nil
         log("stop")
         heartbeat?.invalidate()
         heartbeat = nil

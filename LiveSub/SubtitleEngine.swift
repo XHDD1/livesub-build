@@ -88,6 +88,11 @@ final class SubtitleEngine: ObservableObject {
         let engine = SherpaMicEngine()
         packagedEngine = engine
 
+        // 画中画必须先起来，不能等模型加载完：模型有 200MB 级，
+        // 以前同步加载会把主线程卡住好几秒，等你切到别的 App 时窗口就再也起不来了。
+        statusText = "本机识别模型加载中…"
+        beginPipIfNeeded()
+
         engine.onPartial = { [weak self] text in
             Task { @MainActor in self?.handlePartial(text) }
         }
@@ -223,8 +228,10 @@ final class SubtitleEngine: ObservableObject {
         pipTimer?.invalidate()
         pipTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.pushPiP()
-                self?.checkAudioSourceHealth()
+                guard let self else { return }
+                self.pushPiP()
+                self.checkAudioSourceHealth()
+                self.keepPiPAlive()
             }
         }
     }
@@ -251,6 +258,21 @@ final class SubtitleEngine: ObservableObject {
         partialTranslation = ""
         PiPSubtitleController.shared.stop()
         finishRunning()
+    }
+
+    /// 画中画偶尔会「窗口在、内容不走」或者干脆没起来：
+    /// 每 6 秒检查一次，没活着就再点一次，并把原因摆到状态行上。
+    private var keepPiPTicks = 0
+    private func keepPiPAlive() {
+        guard isRunning, settings?.pipEnabled == true else { return }
+        keepPiPTicks += 1
+        let pip = PiPSubtitleController.shared
+        if !pip.isActive, keepPiPTicks % 24 == 0 {
+            pip.start()
+        }
+        if let message = pip.message, statusText != message {
+            statusText = message
+        }
     }
 
     /// 系统音频模式下盯一眼：广播没开 / 抓不到声音时给出明确提示，别让人干等

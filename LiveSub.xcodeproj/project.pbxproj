@@ -28,6 +28,8 @@
 		4D5E6F000000000000000012 /* AudioPipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5E6F000000000000000004 /* AudioPipe.swift */; };
 		4D5E6F000000000000000013 /* AudioPipe.swift in Sources (Extension) */ = {isa = PBXBuildFile; fileRef = 4D5E6F000000000000000004 /* AudioPipe.swift */; };
 		4D5E6F000000000000000014 /* LiveSubBroadcast.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 4D5E6F000000000000000001 /* LiveSubBroadcast.appex */; };
+		AA11BB000000000000000011 /* SherpaMicEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11BB000000000000000001 /* SherpaMicEngine.swift */; };
+		AA11BB000000000000000012 /* models in Resources */ = {isa = PBXBuildFile; fileRef = AA11BB000000000000000002 /* models */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -80,6 +82,9 @@
 		4D5E6F000000000000000007 /* LiveSubBroadcast.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LiveSubBroadcast.entitlements; sourceTree = "<group>"; };
 		3C4D5E000000000000000004 /* LiveSub.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LiveSub.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4D5E6F000000000000000001 /* LiveSubBroadcast.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LiveSubBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA11BB000000000000000001 /* SherpaMicEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSub/SherpaMicEngine.swift; sourceTree = "<group>"; };
+		AA11BB000000000000000002 /* models */ = {isa = PBXFileReference; lastKnownFileType = folder; path = LiveSub/models; sourceTree = "<group>"; };
+		AA11BB000000000000000003 /* LiveSub-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "LiveSub/LiveSub-Bridging-Header.h"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -237,6 +242,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2B3C4D000000000000000011 /* Assets.xcassets in Resources */,
+				AA11BB000000000000000012 /* models in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -271,6 +277,7 @@
 				2B3C4D000000000000000009 /* AppSettings.swift in Sources */,
 				2B3C4D000000000000000010 /* Models.swift in Sources */,
 				4D5E6F000000000000000012 /* AudioPipe.swift in Sources */,
+				AA11BB000000000000000011 /* SherpaMicEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -373,6 +380,23 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/LiveSub/SherpaHeaders";
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/LiveSub/Vendor";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsherpa-onnx",
+					"-lonnxruntime",
+					"-lc++",
+					"-framework",
+					"Accelerate",
+					"-framework",
+					"CoreML",
+					"-framework",
+					"Security",
+					"-framework",
+					"CoreFoundation",
+				);
+				SWIFT_OBJC_BRIDGING_HEADER = "LiveSub/LiveSub-Bridging-Header.h";
 				PRODUCT_BUNDLE_IDENTIFIER = com.livesub.subtitle;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -399,6 +423,23 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
+				HEADER_SEARCH_PATHS = "$(SRCROOT)/LiveSub/SherpaHeaders";
+				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/LiveSub/Vendor";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lsherpa-onnx",
+					"-lonnxruntime",
+					"-lc++",
+					"-framework",
+					"Accelerate",
+					"-framework",
+					"CoreML",
+					"-framework",
+					"Security",
+					"-framework",
+					"CoreFoundation",
+				);
+				SWIFT_OBJC_BRIDGING_HEADER = "LiveSub/LiveSub-Bridging-Header.h";
 				PRODUCT_BUNDLE_IDENTIFIER = com.livesub.subtitle;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

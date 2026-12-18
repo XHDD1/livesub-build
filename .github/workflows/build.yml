@@ -62,6 +62,26 @@ jobs:
           echo "=== resolve exit: 上面日志 ==="
           grep -E "error:|warning: Could not|Unable|scheme" "$RUNNER_TEMP/resolve.log" | head -n 20 | while IFS= read -r line; do echo "::error::$line"; done
 
+      - name: 下载本机识别库与模型
+        shell: bash
+        run: |
+          set -e
+          ROOT=$(dirname "${{ steps.prep.outputs.proj }}")
+          echo "ROOT=$ROOT"
+          mkdir -p "$ROOT/LiveSub/Vendor" "$ROOT/LiveSub/SherpaHeaders/sherpa-onnx/c-api" "$ROOT/LiveSub/models"
+          curl -fL --retry 3 --max-time 600 -o /tmp/ios.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.15/sherpa-onnx-v1.12.15-ios-no-tts.tar.bz2
+          mkdir -p /tmp/iosx && tar -xjf /tmp/ios.tar.bz2 -C /tmp/iosx
+          cp /tmp/iosx/build-ios-no-tts/sherpa-onnx.xcframework/ios-arm64/sherpa-onnx.a "$ROOT/LiveSub/Vendor/libsherpa-onnx.a"
+          cp /tmp/iosx/build-ios-no-tts/ios-onnxruntime/1.17.1/onnxruntime.xcframework/ios-arm64/onnxruntime.a "$ROOT/LiveSub/Vendor/libonnxruntime.a"
+          cp /tmp/iosx/build-ios-no-tts/sherpa-onnx.xcframework/Headers/sherpa-onnx/c-api/c-api.h "$ROOT/LiveSub/SherpaHeaders/sherpa-onnx/c-api/"
+          curl -fL --retry 3 --max-time 600 -o /tmp/mo.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-ja-quantized-2026-02-27.tar.bz2
+          mkdir -p /tmp/mom && tar -xjf /tmp/mo.tar.bz2 -C /tmp/mom
+          M=/tmp/mom/sherpa-onnx-moonshine-tiny-ja-quantized-2026-02-27
+          cp "$M/encoder_model.ort" "$M/decoder_model_merged.ort" "$M/tokens.txt" "$ROOT/LiveSub/models/"
+          du -sh "$ROOT/LiveSub/Vendor" "$ROOT/LiveSub/models"
+
       - name: 编译（不做代码签名）
         shell: bash
         run: |

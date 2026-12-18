@@ -43,6 +43,7 @@ final class SubtitleEngine: ObservableObject {
     /// 字幕条第一行：上一句（已经翻完）
     private var previousCN: String = ""
     private var pipTimer: Timer?
+    private var packagedEngine: SherpaMicEngine?
     /// 系统音频没接上时的提示只弹一次
     private var broadcastWarningShown = false
 
@@ -78,22 +79,45 @@ final class SubtitleEngine: ObservableObject {
         // 片头就把翻译语言包预热掉，别等第一句台词才现加载（那第一句会明显卡一下）
         translator.warmUp()
 
-#if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            let localeID = settings.sourceLanguageID
-            Task { @MainActor in
-                let supported = await AnalyzerSpeechEngine.supports(localeID: localeID)
-                guard !self.isRunning else { return }
-                if supported {
-                    self.startWithAnalyzer(localeID: localeID)
-                } else {
-                    self.startWithSystemRecognizer(settings: settings)
-                }
-            }
-            return
+        // 模型打包在安装包里，不联网、不下载、不受地区限制，优先用它
+        startWithPackagedModel(settings: settings)
+    }
+
+    /// 打包在 App 里的本机识别（sherpa-onnx + Moonshine 日语模型）
+    private func startWithPackagedModel(settings: AppSettings) {
+        let engine = SherpaMicEngine()
+        packagedEngine = engine
+
+        engine.onPartial = { [weak self] text in
+            Task { @MainActor in self?.handlePartial(text) }
         }
-#endif
-        startWithSystemRecognizer(settings: settings)
+        engine.onFinal = { [weak self] text in
+            Task { @MainActor in self?.handleFinal(text) }
+        }
+        engine.onStatus = { [weak self] text in
+            Task { @MainActor in
+                self?.statusText = text
+                PiPSubtitleController.shared.setStatus(text)
+            }
+        }
+        engine.onError = { [weak self] message in
+            Task { @MainActor in
+                guard let self, let settings = self.settings else { return }
+                // 打包模型都起不来（极少见）：退回系统识别，至少别黑着
+                self.packagedEngine = nil
+                self.statusText = "本机模型不可用，改用系统识别（\(message)）"
+                self.isRunning = false
+                self.startWithSystemRecognizer(settings: settings)
+            }
+        }
+        engine.onLevel = { [weak self] value in
+            Task { @MainActor in self?.level = value }
+        }
+        engine.start()
+        isRunning = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        bumpActivity()
+        beginPipIfNeeded()
     }
 
 #if compiler(>=6.2)
@@ -217,6 +241,8 @@ final class SubtitleEngine: ObservableObject {
             analyzerEngine = nil
         }
 #endif
+        packagedEngine?.stop()
+        packagedEngine = nil
         speech.stop()
         previewPending = nil
         fadeTask?.cancel()

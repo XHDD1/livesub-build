@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import QuartzCore
 import SwiftUI
 import UIKit
 
@@ -348,9 +349,13 @@ final class PiPSubtitleController: NSObject, ObservableObject {
     }
 
     private func redraw() {
+        // 逐字刷新时别让 UIKit 走隐式动画，否则每一帧都在做淡入，看着反而发飘
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         banner.show(original: lastOriginal, translation: lastTranslation,
                     previous: lastPrevious, status: statusText)
         banner.setTick(tick)
+        CATransaction.commit()
     }
 
     private func startHeartbeat() {

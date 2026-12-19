@@ -47,6 +47,8 @@ final class AnalyzerSpeechEngine {
     private let silenceCommit: UInt64 = 700_000_000
     /// 当前这句是从什么时候开始攒的，用来兜底「攒太久没人提交」
     private var runStartedAt: CFTimeInterval = 0
+    /// 状态行节流：临时结果几十毫秒来一次，每次都改状态会让整个界面跟着重绘
+    private var lastStatusAt: CFTimeInterval = 0
 
     /// 拾音增益上限（灵敏度档位决定）
     private var maxMicGain: Float = 18
@@ -506,6 +508,14 @@ final class AnalyzerSpeechEngine {
     /// 系统的临时结果是一整段不断变长的文本。这里做两件事：
     /// 1. 每遇到句末标点就把这句「切下来」当正式字幕提交，游标 emittedEnd 防止重复；
     /// 2. 只把**还没说完的当前句**当作临时结果往上送，字幕条因此永远只拿一小段。
+    /// 状态行最多 0.5 秒更新一次（它一变 SwiftUI 就要重画整页）
+    private func reportStatus(_ text: String) {
+        let now = CACurrentMediaTime()
+        guard now - lastStatusAt > 0.5 else { return }
+        lastStatusAt = now
+        onStatus?(text)
+    }
+
     @MainActor
     private func handleResult(text: String, isFinal: Bool) {
         guard running else { return }
@@ -554,7 +564,7 @@ final class AnalyzerSpeechEngine {
         if !rest.isEmpty {
             if runStartedAt == 0 { runStartedAt = CACurrentMediaTime() }
             onPartial?(rest)
-            onStatus?("端侧识别中 · 当前句 \(rest.count) 字")
+            reportStatus("端侧识别中 · 当前句 \(rest.count) 字")
 
             // 这句话攒着不提交超过 2 秒（既没撞到字数上限、也没等到静音），
             // 就先切一段送出去：宁可翻半句，也别让字幕条钉在那儿不动。
@@ -565,7 +575,7 @@ final class AnalyzerSpeechEngine {
             }
         } else {
             runStartedAt = 0
-            onStatus?("端侧识别中…")
+            reportStatus("端侧识别中…")
         }
 
         // 安静 0.7 秒 → 当前这句就当说完了，立刻送去翻译，不等系统给 final。

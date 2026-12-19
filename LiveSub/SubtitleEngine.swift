@@ -40,6 +40,11 @@ final class SubtitleEngine: ObservableObject {
     private var lastFinalAt: CFTimeInterval = 0
     /// 字幕条第二行：当前这一句（可能还在翻）
     private var currentCN: String = ""
+    /// 第二行**真正显示**的译文：整句译文一次性到达时，靠它一个字一个字吐出来，
+    /// 不然窗口会在「空 → 一整句」之间硬切，看片时就是卡一下再猛跳。
+    @Published private(set) var revealedCN: String = ""
+    private var revealTask: Task<Void, Never>?
+    private var lastPartialPushAt: CFTimeInterval = 0
     /// 字幕条第一行：上一句（已经翻完）
     private var previousCN: String = ""
     private var pipTimer: Timer?
@@ -74,13 +79,25 @@ final class SubtitleEngine: ObservableObject {
         lastFinalText = ""
         currentCN = ""
         previousCN = ""
+        revealTask?.cancel()
+        revealTask = nil
+        revealedCN = ""
 
         translator.configure(source: settings.sourceLanguageID, target: settings.targetLanguageID)
         // 片头就把翻译语言包预热掉，别等第一句台词才现加载（那第一句会明显卡一下）
         translator.warmUp()
 
-        // 模型打包在安装包里，不联网、不下载、不受地区限制，优先用它
-        startWithPackagedModel(settings: settings)
+        // 回到系统端侧流式识别（v25 的路子）：它本身就逐字出字，内存几乎为零，
+        // 打包的大模型只作为「端侧不可用」时的兜底，不再默认启用。
+        if #available(iOS 26.0, *) {
+#if compiler(>=6.2)
+            startWithAnalyzer(localeID: settings.sourceLanguageID)
+#else
+            startWithSystemRecognizer(settings: settings)
+#endif
+        } else {
+            startWithSystemRecognizer(settings: settings)
+        }
     }
 
     /// 打包在 App 里的本机识别（sherpa-onnx + Moonshine 日语模型）
@@ -152,9 +169,9 @@ final class SubtitleEngine: ObservableObject {
                 guard let self, let settings = self.settings else { return }
                 // 端侧不可用时自动退回系统识别，别让用户面对一句报错就没声了
                 self.analyzerEngine = nil
-                self.statusText = "端侧识别不可用，已改用系统识别（\(message)）"
+                self.statusText = "端侧识别不可用，改用本机打包模型（\(message)）"
                 self.isRunning = false
-                self.startWithSystemRecognizer(settings: settings)
+                self.startWithPackagedModel(settings: settings)
             }
         }
 
@@ -309,6 +326,9 @@ final class SubtitleEngine: ObservableObject {
         partialTranslation = ""
         currentCN = ""
         previousCN = ""
+        revealTask?.cancel()
+        revealTask = nil
+        revealedCN = ""
         pushPiP()
     }
 
@@ -332,7 +352,11 @@ final class SubtitleEngine: ObservableObject {
         guard !trimmed.isEmpty else { return }
         partialOriginal = trimmed
         schedulePreviewTranslation(for: trimmed)
-        pushPiP()
+        let now = CACurrentMediaTime()
+        if now - lastPartialPushAt >= 0.1 {
+            lastPartialPushAt = now
+            pushPiP()
+        }
         bumpActivity()
     }
 
@@ -385,6 +409,9 @@ final class SubtitleEngine: ObservableObject {
             previousCN = currentCN
             currentCN = ""
         }
+        revealTask?.cancel()
+        revealTask = nil
+        revealedCN = ""
 
         let line = SubtitleLine(original: trimmed, isTranslating: true)
         lines.append(line)
@@ -401,12 +428,53 @@ final class SubtitleEngine: ObservableObject {
                 self.lines[index].translation = result
                 self.lines[index].failed = false
                 self.currentCN = result
+                self.revealTranslation(result)
             } else {
                 self.lines[index].failed = true
             }
             self.lines[index].isTranslating = false
             self.pushPiP()
         }
+    }
+
+    /// 整句译文一次到达时按字吐出来（同行的「打字机」手法）。
+    /// 不做这一步，第二行就是「空着 → 忽然一整句」，看片时最刺眼的就是这个。
+    private func revealTranslation(_ text: String) {
+        let target = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty else {
+            revealTask?.cancel(); revealTask = nil; revealedCN = ""
+            return
+        }
+        if revealedCN == target { return }
+        if !target.hasPrefix(revealedCN) { revealedCN = "" }
+        revealTask?.cancel()
+        revealTask = Task { [weak self] in
+            while true {
+                guard let self, !Task.isCancelled else { return }
+                let shown = self.revealedCN.count
+                let total = target.count
+                if shown >= total { return }
+                // 剩得多就多吐几个，剩得少就慢下来，最后几个字不会一晃而过
+                let step = max(1, min(3, (total - shown) / 5 + 1))
+                self.revealedCN = String(target.prefix(shown + step))
+                try? await Task.sleep(nanoseconds: 55_000_000)
+            }
+        }
+    }
+
+    /// 预览只翻「已经说定的部分」：最后一个标点之前的整段。
+    /// 边翻边改的尾巴不动它，中文就不会来回抽搐。
+    private static func stablePrefix(_ text: String) -> String {
+        let marks: Set<Character> = ["、", "。", "，", "！", "？", "!", "?", "…", "」", "』"]
+        var cut: String.Index?
+        for index in text.indices where marks.contains(text[index]) {
+            cut = text.index(after: index)
+        }
+        guard let cut else { return text }
+        let head = String(text[..<cut]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let tail = String(text[cut...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if tail.count > 8 { return text }
+        return head.isEmpty ? text : head
     }
 
     /// 说话过程中不断刷「当前这句的预览译文」。
@@ -418,7 +486,7 @@ final class SubtitleEngine: ObservableObject {
             partialTranslation = ""
             return
         }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = Self.stablePrefix(text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { return }
         previewPending = trimmed
         guard !previewInFlight else { return }
@@ -520,7 +588,15 @@ final class SubtitleEngine: ObservableObject {
         // 窗口看着就是「一下卡一下」。现在直接读 App 内已经显示出来的译文，两边永远一致。
         var current = ""
         var previous = ""
-        if let last = lines.last { current = last.translation }
+        if let last = lines.last {
+            if last.isTranslating {
+                current = partialTranslation
+            } else if last.translation.hasPrefix(revealedCN), !revealedCN.isEmpty {
+                current = revealedCN          // 正在打字机吐字
+            } else {
+                current = last.translation
+            }
+        }
         if current.isEmpty { current = partialTranslation }
         if lines.count >= 2 { previous = lines[lines.count - 2].translation }
         if previous.isEmpty { previous = previousCN }
